@@ -1,0 +1,123 @@
+package com.jobtracker.service;
+
+import com.jobtracker.dto.goal.GoalRequest;
+import com.jobtracker.dto.goal.GoalResponse;
+import com.jobtracker.entity.Goal;
+import com.jobtracker.entity.User;
+import com.jobtracker.entity.enums.ActivityActionType;
+import com.jobtracker.entity.enums.GoalPeriodType;
+import com.jobtracker.exception.BadRequestException;
+import com.jobtracker.exception.ConflictException;
+import com.jobtracker.mapper.GoalMapper;
+import com.jobtracker.repository.GoalRepository;
+import com.jobtracker.repository.JobApplicationRepository;
+import com.jobtracker.repository.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.LocalDate;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class GoalServiceUnitTest {
+
+    @Mock
+    private GoalRepository goalRepository;
+    @Mock
+    private JobApplicationRepository applicationRepository;
+    @Mock
+    private UserRepository userRepository;
+    @Mock
+    private ActivityLogService activityLogService;
+
+    private GoalService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new GoalService(
+                goalRepository,
+                applicationRepository,
+                userRepository,
+                activityLogService,
+                new GoalMapper()
+        );
+    }
+
+    @Test
+    void createGoalShouldComputeWeeklyEndDateTrackProgressAndLog() {
+        User user = new User();
+        user.setId(1L);
+
+        LocalDate start = LocalDate.of(2026, 12, 7);
+        LocalDate expectedEnd = LocalDate.of(2026, 12, 13);
+        GoalRequest request = new GoalRequest(GoalPeriodType.WEEKLY, 10, start, null, "  Sprint Week ");
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(goalRepository.findByUserIdAndPeriodTypeAndStartDate(1L, GoalPeriodType.WEEKLY, start))
+                .thenReturn(Optional.empty());
+        when(goalRepository.save(any(Goal.class))).thenAnswer(inv -> {
+            Goal g = inv.getArgument(0);
+            g.setId(21L);
+            return g;
+        });
+        when(applicationRepository.countByUserIdAndApplicationDateBetween(1L, start, expectedEnd))
+                .thenReturn(6L);
+
+        GoalResponse response = service.createGoal(1L, request);
+
+        assertThat(response.id()).isEqualTo(21L);
+        assertThat(response.endDate()).isEqualTo(expectedEnd);
+        assertThat(response.completedCount()).isEqualTo(6L);
+        assertThat(response.progressPercentage()).isEqualTo(60.0);
+        assertThat(response.achieved()).isFalse();
+        assertThat(response.title()).isEqualTo("Sprint Week");
+
+        verify(activityLogService).record(
+                eq(user),
+                isNull(),
+                eq(ActivityActionType.GOAL_CREATED),
+                eq("GOAL"),
+                eq(21L),
+                eq("Set weekly target of 10 applications")
+        );
+    }
+
+    @Test
+    void createGoalShouldRejectDuplicatePeriodAndInvalidDateRange() {
+        User user = new User();
+        user.setId(1L);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+
+        LocalDate start = LocalDate.of(2026, 12, 1);
+        GoalRequest invalidDates = new GoalRequest(
+                GoalPeriodType.MONTHLY,
+                20,
+                start,
+                LocalDate.of(2026, 11, 25),
+                null
+        );
+        assertThatThrownBy(() -> service.createGoal(1L, invalidDates))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("End date must not be before start date");
+
+        Goal existing = new Goal();
+        existing.setId(5L);
+        when(goalRepository.findByUserIdAndPeriodTypeAndStartDate(1L, GoalPeriodType.MONTHLY, start))
+                .thenReturn(Optional.of(existing));
+
+        GoalRequest duplicate = new GoalRequest(GoalPeriodType.MONTHLY, 20, start, null, null);
+        assertThatThrownBy(() -> service.createGoal(1L, duplicate))
+                .isInstanceOf(ConflictException.class);
+    }
+}

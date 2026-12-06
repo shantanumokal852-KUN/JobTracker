@@ -1,0 +1,255 @@
+package com.jobtracker.controller;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jobtracker.dto.application.ApplicationRequest;
+import com.jobtracker.dto.auth.RegisterRequest;
+import com.jobtracker.dto.followup.FollowUpCompleteRequest;
+import com.jobtracker.dto.followup.FollowUpRequest;
+import com.jobtracker.dto.goal.GoalRequest;
+import com.jobtracker.entity.enums.ApplicationStatus;
+import com.jobtracker.entity.enums.GoalPeriodType;
+import com.jobtracker.repository.ActivityLogRepository;
+import com.jobtracker.repository.FollowUpRepository;
+import com.jobtracker.repository.GoalRepository;
+import com.jobtracker.repository.JobApplicationRepository;
+import com.jobtracker.repository.RefreshTokenRepository;
+import com.jobtracker.repository.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.time.LocalDate;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class GoalFollowUpControllerIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private ActivityLogRepository activityLogRepository;
+
+    @Autowired
+    private FollowUpRepository followUpRepository;
+
+    @Autowired
+    private GoalRepository goalRepository;
+
+    @Autowired
+    private JobApplicationRepository jobApplicationRepository;
+
+    @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @BeforeEach
+    void setUp() {
+        activityLogRepository.deleteAll();
+        followUpRepository.deleteAll();
+        goalRepository.deleteAll();
+        jobApplicationRepository.deleteAll();
+        refreshTokenRepository.deleteAll();
+        userRepository.deleteAll();
+    }
+
+    @Test
+    void shouldRejectUnauthenticatedGoalsAndFollowUps() throws Exception {
+        mockMvc.perform(get("/api/v1/goals")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/follow-ups")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldManageGoalsAndTrackCompletedApplications() throws Exception {
+        String aliceToken = registerAndGetToken("Alice", "alice-goals@example.com");
+        String bobToken = registerAndGetToken("Bob", "bob-goals@example.com");
+
+        LocalDate today = LocalDate.now();
+        LocalDate weekStart = today.minusDays(2);
+        LocalDate weekEnd = weekStart.plusDays(6);
+
+        createApp(aliceToken, "Stripe", "SWE Intern", today);
+        createApp(aliceToken, "GitHub", "Java Dev", today.minusDays(1));
+        createApp(bobToken, "Google", "SWE", today); // Must not count toward Alice's goal
+
+        GoalRequest createWeekly = new GoalRequest(
+                GoalPeriodType.WEEKLY,
+                4,
+                weekStart,
+                weekEnd,
+                "December Week 1"
+        );
+
+        MvcResult createResult = mockMvc.perform(post("/api/v1/goals")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createWeekly)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.periodType").value("WEEKLY"))
+                .andExpect(jsonPath("$.targetCount").value(4))
+                .andExpect(jsonPath("$.completedCount").value(2))
+                .andExpect(jsonPath("$.progressPercentage").value(50.0))
+                .andExpect(jsonPath("$.achieved").value(false))
+                .andReturn();
+
+        long goalId = objectMapper.readTree(createResult.getResponse().getContentAsString()).get("id").asLong();
+
+        // Duplicate period + startDate returns 409 Conflict
+        mockMvc.perform(post("/api/v1/goals")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createWeekly)))
+                .andExpect(status().isConflict());
+
+        // Update target to 2 -> goal is achieved
+        GoalRequest updateGoal = new GoalRequest(
+                GoalPeriodType.WEEKLY,
+                2,
+                weekStart,
+                weekEnd,
+                "Updated Sprint"
+        );
+        mockMvc.perform(put("/api/v1/goals/{id}", goalId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(updateGoal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.targetCount").value(2))
+                .andExpect(jsonPath("$.completedCount").value(2))
+                .andExpect(jsonPath("$.achieved").value(true));
+
+        // User isolation
+        mockMvc.perform(get("/api/v1/goals/{id}", goalId)
+                        .header("Authorization", "Bearer " + bobToken))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(delete("/api/v1/goals/{id}", goalId)
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void shouldManageFollowUpsFilterOverdueAndMarkCompleted() throws Exception {
+        String aliceToken = registerAndGetToken("Alice", "alice-fu@example.com");
+        String bobToken = registerAndGetToken("Bob", "bob-fu@example.com");
+
+        long appId = createApp(aliceToken, "Datadog", "Platform Intern", LocalDate.now().minusDays(5));
+
+        LocalDate pastDate = LocalDate.now().minusDays(2);
+        LocalDate futureDate = LocalDate.now().plusDays(3);
+
+        MvcResult overdueResult = mockMvc.perform(post("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new FollowUpRequest(appId, pastDate, "Follow up with recruiter"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.overdue").value(true))
+                .andExpect(jsonPath("$.completed").value(false))
+                .andReturn();
+
+        long overdueId = objectMapper.readTree(overdueResult.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(post("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new FollowUpRequest(appId, futureDate, "Second check-in"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.overdue").value(false));
+
+        // Overdue filter returns 1
+        mockMvc.perform(get("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .param("filter", "overdue"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(overdueId));
+
+        // Mark overdue follow-up completed -> overdue filter becomes 0, completed filter becomes 1
+        mockMvc.perform(patch("/api/v1/follow-ups/{id}/complete", overdueId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new FollowUpCompleteRequest(true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.overdue").value(false));
+
+        mockMvc.perform(get("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .param("filter", "overdue"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        mockMvc.perform(get("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .param("filter", "completed"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+
+        // User isolation
+        mockMvc.perform(delete("/api/v1/follow-ups/{id}", overdueId)
+                        .header("Authorization", "Bearer " + bobToken))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(delete("/api/v1/follow-ups/{id}", overdueId)
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isNoContent());
+    }
+
+    private String registerAndGetToken(String fullName, String email) throws Exception {
+        RegisterRequest register = new RegisterRequest(fullName, email, "StrongPass123!");
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(register)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode json = objectMapper.readTree(result.getResponse().getContentAsString());
+        return json.get("accessToken").asText();
+    }
+
+    private long createApp(String token, String company, String title, LocalDate date) throws Exception {
+        ApplicationRequest req = new ApplicationRequest(
+                company,
+                title,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                date,
+                ApplicationStatus.APPLIED,
+                null,
+                null
+        );
+        MvcResult res = mockMvc.perform(post("/api/v1/applications")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asLong();
+    }
+}

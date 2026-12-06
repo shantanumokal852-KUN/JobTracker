@@ -10,10 +10,11 @@ import { ApplicationDetailsPage } from './pages/ApplicationDetailsPage';
 import { ApplicationsPage } from './pages/ApplicationsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EditApplicationPage } from './pages/EditApplicationPage';
+import { FollowUpsPage } from './pages/FollowUpsPage';
+import { GoalsPage } from './pages/GoalsPage';
 import { InterviewsPage } from './pages/InterviewsPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
-import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -40,26 +41,8 @@ export function App() {
                 <Route path="/applications/:id/edit" element={<EditApplicationPage />} />
                 <Route path="/interviews" element={<InterviewsPage />} />
                 <Route path="/analytics" element={<AnalyticsPage />} />
-                <Route
-                  path="/goals"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Goals"
-                      description="Set weekly and monthly application targets."
-                      phaseLabel="Phase 9"
-                    />
-                  }
-                />
-                <Route
-                  path="/follow-ups"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Follow-ups"
-                      description="Track company follow-up dates and overdue reminders."
-                      phaseLabel="Phase 9"
-                    />
-                  }
-                />
+                <Route path="/goals" element={<GoalsPage />} />
+                <Route path="/follow-ups" element={<FollowUpsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Route>
             </Route>
