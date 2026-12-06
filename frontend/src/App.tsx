@@ -4,6 +4,10 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { PublicOnlyRoute } from './components/PublicOnlyRoute';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { AddApplicationPage } from './pages/AddApplicationPage';
+import { ApplicationDetailsPage } from './pages/ApplicationDetailsPage';
+import { ApplicationsPage } from './pages/ApplicationsPage';
+import { EditApplicationPage } from './pages/EditApplicationPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
@@ -36,46 +40,10 @@ export function App() {
                     />
                   }
                 />
-                <Route
-                  path="/applications"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Applications"
-                      description="Search, filter, and manage all your job applications."
-                      phaseLabel="Phase 6"
-                    />
-                  }
-                />
-                <Route
-                  path="/applications/new"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Add Application"
-                      description="Record a new job application."
-                      phaseLabel="Phase 6"
-                    />
-                  }
-                />
-                <Route
-                  path="/applications/:id"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Application Details"
-                      description="View full details, notes, and linked interviews for this role."
-                      phaseLabel="Phase 6"
-                    />
-                  }
-                />
-                <Route
-                  path="/applications/:id/edit"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Edit Application"
-                      description="Update status, details, and notes for this job application."
-                      phaseLabel="Phase 6"
-                    />
-                  }
-                />
+                <Route path="/applications" element={<ApplicationsPage />} />
+                <Route path="/applications/new" element={<AddApplicationPage />} />
+                <Route path="/applications/:id" element={<ApplicationDetailsPage />} />
+                <Route path="/applications/:id/edit" element={<EditApplicationPage />} />
                 <Route
                   path="/interviews"
                   element={
