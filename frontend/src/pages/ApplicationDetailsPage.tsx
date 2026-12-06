@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ExternalLink, Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeft, CalendarClock, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
 import { StatusBadge } from '../components/applications/StatusBadge';
+import { InterviewCard } from '../components/interviews/InterviewCard';
+import { InterviewFormModal } from '../components/interviews/InterviewFormModal';
 import { Alert } from '../components/ui/Alert';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
-import { extractErrorMessage } from '../services/api';
+import { extractErrorMessage, extractFieldErrors } from '../services/api';
 import { applicationService } from '../services/applicationService';
+import { interviewService } from '../services/interviewService';
 import type { ApplicationStatus, JobApplication } from '../types/application';
+import type { Interview, InterviewOutcome, InterviewRequest } from '../types/interview';
 import {
   APPLICATION_STATUS_OPTIONS,
   JOB_TYPE_LABELS,
@@ -17,6 +21,7 @@ import {
   formatLocalDate,
   getSafeHttpUrl,
 } from '../utils/applicationLabels';
+import { INTERVIEW_OUTCOME_LABELS } from '../utils/interviewLabels';
 
 export function ApplicationDetailsPage() {
   const { id } = useParams<{ id: string }>();
@@ -27,6 +32,7 @@ export function ApplicationDetailsPage() {
     (location.state as { successMessage?: string } | null)?.successMessage ?? null;
 
   const [application, setApplication] = useState<JobApplication | null>(null);
+  const [interviews, setInterviews] = useState<Interview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(initialSuccess);
@@ -35,39 +41,44 @@ export function ApplicationDetailsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
+  const [interviewModalOpen, setInterviewModalOpen] = useState(false);
+  const [editingInterview, setEditingInterview] = useState<Interview | null>(null);
+  const [interviewSubmitting, setInterviewSubmitting] = useState(false);
+  const [interviewModalError, setInterviewModalError] = useState<string | null>(null);
+  const [interviewFieldErrors, setInterviewFieldErrors] = useState<Record<string, string>>({});
+  const [updatingOutcomeId, setUpdatingOutcomeId] = useState<number | null>(null);
+  const [deleteInterviewTarget, setDeleteInterviewTarget] = useState<Interview | null>(null);
+  const [deletingInterview, setDeletingInterview] = useState(false);
+
+  const loadDetails = useCallback(async () => {
     if (!id) {
       setError('Invalid application identifier.');
       setLoading(false);
       return;
     }
 
-    let cancelled = false;
     setLoading(true);
     setError(null);
-
-    applicationService
-      .getById(id)
-      .then((res) => {
-        if (!cancelled) {
-          setApplication(res);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(extractErrorMessage(err, 'Unable to load job application.'));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    try {
+      const app = await applicationService.getById(id);
+      const linkedInterviews = await interviewService.list({ applicationId: app.id });
+      setApplication(app);
+      setInterviews(linkedInterviews);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Unable to load job application.'));
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
+
+  useEffect(() => {
+    void loadDetails();
+  }, [loadDetails]);
+
+  const refreshInterviews = async (applicationId: number) => {
+    const linked = await interviewService.list({ applicationId });
+    setInterviews(linked);
+  };
 
   const handleStatusChange = async (nextStatus: ApplicationStatus) => {
     if (!application || application.status === nextStatus) return;
@@ -100,6 +111,65 @@ export function ApplicationDetailsPage() {
       setError(extractErrorMessage(err, 'Failed to delete application.'));
       setDeleting(false);
       setDeleteOpen(false);
+    }
+  };
+
+  const handleSaveInterview = async (payload: InterviewRequest) => {
+    if (!application) return;
+    setInterviewSubmitting(true);
+    setInterviewModalError(null);
+    setInterviewFieldErrors({});
+    try {
+      if (editingInterview) {
+        await interviewService.update(editingInterview.id, payload);
+        setSuccessMessage('Interview updated successfully.');
+      } else {
+        await interviewService.create(payload);
+        setSuccessMessage('Interview scheduled successfully.');
+      }
+      setInterviewModalOpen(false);
+      await refreshInterviews(application.id);
+    } catch (err) {
+      setInterviewModalError(extractErrorMessage(err, 'Failed to save interview.'));
+      setInterviewFieldErrors(extractFieldErrors(err));
+    } finally {
+      setInterviewSubmitting(false);
+    }
+  };
+
+  const handleInterviewOutcomeChange = async (
+    interview: Interview,
+    nextOutcome: InterviewOutcome
+  ) => {
+    if (!application || interview.outcome === nextOutcome) return;
+    setUpdatingOutcomeId(interview.id);
+    setError(null);
+    try {
+      await interviewService.updateOutcome(interview.id, nextOutcome);
+      setSuccessMessage(
+        `Updated Round ${interview.interviewRound} outcome to ${INTERVIEW_OUTCOME_LABELS[nextOutcome]}.`
+      );
+      await refreshInterviews(application.id);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to update interview outcome.'));
+    } finally {
+      setUpdatingOutcomeId(null);
+    }
+  };
+
+  const handleConfirmDeleteInterview = async () => {
+    if (!application || !deleteInterviewTarget) return;
+    setDeletingInterview(true);
+    setError(null);
+    try {
+      await interviewService.remove(deleteInterviewTarget.id);
+      setDeleteInterviewTarget(null);
+      setSuccessMessage('Interview deleted.');
+      await refreshInterviews(application.id);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to delete interview.'));
+    } finally {
+      setDeletingInterview(false);
     }
   };
 
@@ -306,6 +376,58 @@ export function ApplicationDetailsPage() {
         </section>
       </div>
 
+      <section className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <CalendarClock className="h-5 w-5 text-slate-500 dark:text-slate-400" />
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Interviews ({interviews.length})
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditingInterview(null);
+              setInterviewModalError(null);
+              setInterviewFieldErrors({});
+              setInterviewModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Schedule interview</span>
+          </button>
+        </div>
+
+        {interviews.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-300 bg-white p-6 text-center dark:border-slate-700 dark:bg-slate-900">
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              No interviews scheduled for this application yet.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {interviews.map((interview) => (
+              <InterviewCard
+                key={interview.id}
+                interview={interview}
+                showApplicationLink={false}
+                updatingOutcome={updatingOutcomeId === interview.id}
+                onOutcomeChange={(item, next) => void handleInterviewOutcomeChange(item, next)}
+                onEdit={(item) => {
+                  setEditingInterview(item);
+                  setInterviewModalError(null);
+                  setInterviewFieldErrors({});
+                  setInterviewModalOpen(true);
+                }}
+                onDelete={setDeleteInterviewTarget}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
       <section className="rounded-lg border border-slate-200 bg-white px-6 py-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
         <div className="flex flex-wrap gap-x-6 gap-y-1">
           <span>Created: {formatDateTime(application.createdAt)}</span>
@@ -322,6 +444,37 @@ export function ApplicationDetailsPage() {
         onConfirm={() => void handleDelete()}
         onCancel={() => {
           if (!deleting) setDeleteOpen(false);
+        }}
+      />
+
+      <InterviewFormModal
+        open={interviewModalOpen}
+        interview={editingInterview}
+        applications={[application]}
+        lockedApplicationId={application.id}
+        submitting={interviewSubmitting}
+        error={interviewModalError}
+        fieldErrors={interviewFieldErrors}
+        onDismissError={() => setInterviewModalError(null)}
+        onClose={() => {
+          if (!interviewSubmitting) setInterviewModalOpen(false);
+        }}
+        onSubmit={handleSaveInterview}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteInterviewTarget)}
+        title="Delete interview"
+        message={
+          deleteInterviewTarget
+            ? `Are you sure you want to delete Round ${deleteInterviewTarget.interviewRound} for ${application.jobTitle} at ${application.companyName}?`
+            : ''
+        }
+        confirmLabel="Delete"
+        loading={deletingInterview}
+        onConfirm={() => void handleConfirmDeleteInterview()}
+        onCancel={() => {
+          if (!deletingInterview) setDeleteInterviewTarget(null);
         }}
       />
     </div>

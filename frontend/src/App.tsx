@@ -8,6 +8,7 @@ import { AddApplicationPage } from './pages/AddApplicationPage';
 import { ApplicationDetailsPage } from './pages/ApplicationDetailsPage';
 import { ApplicationsPage } from './pages/ApplicationsPage';
 import { EditApplicationPage } from './pages/EditApplicationPage';
+import { InterviewsPage } from './pages/InterviewsPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
@@ -44,16 +45,7 @@ export function App() {
                 <Route path="/applications/new" element={<AddApplicationPage />} />
                 <Route path="/applications/:id" element={<ApplicationDetailsPage />} />
                 <Route path="/applications/:id/edit" element={<EditApplicationPage />} />
-                <Route
-                  path="/interviews"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Interviews"
-                      description="Track upcoming and completed interviews, notes, and outcomes."
-                      phaseLabel="Phase 7"
-                    />
-                  }
-                />
+                <Route path="/interviews" element={<InterviewsPage />} />
                 <Route
                   path="/analytics"
                   element={
