@@ -5,10 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobtracker.dto.application.ApplicationRequest;
 import com.jobtracker.dto.application.ApplicationStatusUpdateRequest;
 import com.jobtracker.dto.auth.RegisterRequest;
+import com.jobtracker.dto.followup.FollowUpRequest;
+import com.jobtracker.dto.interview.InterviewRequest;
 import com.jobtracker.entity.enums.ApplicationStatus;
+import com.jobtracker.entity.enums.InterviewOutcome;
+import com.jobtracker.entity.enums.InterviewType;
 import com.jobtracker.entity.enums.JobType;
 import com.jobtracker.entity.enums.WorkMode;
 import com.jobtracker.repository.ActivityLogRepository;
+import com.jobtracker.repository.FollowUpRepository;
+import com.jobtracker.repository.InterviewRepository;
 import com.jobtracker.repository.JobApplicationRepository;
 import com.jobtracker.repository.RefreshTokenRepository;
 import com.jobtracker.repository.UserRepository;
@@ -22,7 +28,9 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -48,6 +56,12 @@ class JobApplicationControllerIntegrationTest {
     private ActivityLogRepository activityLogRepository;
 
     @Autowired
+    private FollowUpRepository followUpRepository;
+
+    @Autowired
+    private InterviewRepository interviewRepository;
+
+    @Autowired
     private JobApplicationRepository jobApplicationRepository;
 
     @Autowired
@@ -59,6 +73,8 @@ class JobApplicationControllerIntegrationTest {
     @BeforeEach
     void setUp() {
         activityLogRepository.deleteAll();
+        followUpRepository.deleteAll();
+        interviewRepository.deleteAll();
         jobApplicationRepository.deleteAll();
         refreshTokenRepository.deleteAll();
         userRepository.deleteAll();
@@ -240,6 +256,80 @@ class JobApplicationControllerIntegrationTest {
                 .andExpect(jsonPath("$.fieldErrors.companyName").exists())
                 .andExpect(jsonPath("$.fieldErrors.jobTitle").exists())
                 .andExpect(jsonPath("$.fieldErrors.applicationDate").exists());
+    }
+
+    @Test
+    void shouldCascadeDeleteLinkedInterviewsFollowUpsAndPreserveExistingStatusOnNullPutStatus() throws Exception {
+        String token = registerAndGetToken("Cascade User", "cascade@example.com");
+        long appId = createApp(token, "Linear", "Full Stack Intern", LocalDate.of(2026, 11, 20), ApplicationStatus.INTERVIEW);
+
+        // PUT with status == null preserves existing INTERVIEW status
+        ApplicationRequest preserveStatusUpdate = new ApplicationRequest(
+                "Linear",
+                "Full Stack Engineer",
+                null,
+                "Remote",
+                JobType.FULL_TIME,
+                WorkMode.REMOTE,
+                null,
+                null,
+                LocalDate.of(2026, 11, 20),
+                null,
+                "Website",
+                "Updated notes"
+        );
+        mockMvc.perform(put("/api/v1/applications/{id}", appId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(preserveStatusUpdate)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INTERVIEW"))
+                .andExpect(jsonPath("$.jobTitle").value("Full Stack Engineer"));
+
+        // Attach interview and follow-up
+        mockMvc.perform(post("/api/v1/interviews")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new InterviewRequest(
+                                appId,
+                                Instant.now().plus(2, ChronoUnit.DAYS),
+                                InterviewType.TECHNICAL,
+                                1,
+                                "Jane",
+                                null,
+                                null,
+                                InterviewOutcome.PENDING
+                        ))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new FollowUpRequest(
+                                appId,
+                                LocalDate.now().plusDays(3),
+                                "Send thank you"
+                        ))))
+                .andExpect(status().isCreated());
+
+        // Malformed path/query params return 400
+        mockMvc.perform(get("/api/v1/applications/not-a-number")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/applications")
+                        .header("Authorization", "Bearer " + token)
+                        .param("status", "INVALID_STATUS"))
+                .andExpect(status().isBadRequest());
+
+        // Deleting parent application cleanly cascades interviews & follow-ups and clears activity log FKs
+        mockMvc.perform(delete("/api/v1/applications/{id}", appId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        assertThat(jobApplicationRepository.count()).isZero();
+        assertThat(interviewRepository.count()).isZero();
+        assertThat(followUpRepository.count()).isZero();
     }
 
     private String registerAndGetToken(String fullName, String email) throws Exception {

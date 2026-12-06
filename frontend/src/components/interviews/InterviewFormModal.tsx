@@ -191,6 +191,11 @@ export function InterviewFormModal({
               className={`${INPUT_CLASS} disabled:bg-slate-100 disabled:opacity-80 dark:disabled:bg-slate-900`}
             >
               <option value="">Select an application</option>
+              {interview && !applications.some((app) => app.id === interview.applicationId) && (
+                <option value={interview.applicationId}>
+                  {interview.companyName} — {interview.jobTitle}
+                </option>
+              )}
               {applications.map((app) => (
                 <option key={app.id} value={app.id}>
                   {app.companyName} — {app.jobTitle}

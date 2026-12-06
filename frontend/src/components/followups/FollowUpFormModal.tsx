@@ -152,6 +152,11 @@ export function FollowUpFormModal({
               className={`${INPUT_CLASS} disabled:bg-slate-100 disabled:opacity-80 dark:disabled:bg-slate-900`}
             >
               <option value="">Select an application</option>
+              {followUp && !applications.some((app) => app.id === followUp.applicationId) && (
+                <option value={followUp.applicationId}>
+                  {followUp.companyName} — {followUp.jobTitle}
+                </option>
+              )}
               {applications.map((app) => (
                 <option key={app.id} value={app.id}>
                   {app.companyName} — {app.jobTitle}

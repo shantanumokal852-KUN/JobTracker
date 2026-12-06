@@ -118,6 +118,34 @@ class AnalyticsServiceUnitTest {
                 .hasMessageContaining("Start date must not be after end date");
     }
 
+    @Test
+    void getAnalyticsShouldSupportOpenEndedDateFiltersAndFillContinuousMonths() {
+        User user = new User();
+        user.setId(1L);
+
+        JobApplication jan = app(1L, user, "Alpha", LocalDate.of(2026, 1, 10), ApplicationStatus.APPLIED, "LinkedIn");
+        JobApplication mar = app(2L, user, "Beta", LocalDate.of(2026, 3, 15), ApplicationStatus.OFFER, "Referral");
+
+        when(applicationRepository.findByUserId(1L)).thenReturn(List.of(jan, mar));
+        when(interviewRepository.findAllByUserId(1L)).thenReturn(List.of());
+
+        AnalyticsResponse fromFeb = service.getAnalytics(1L, LocalDate.of(2026, 2, 1), null);
+        assertThat(fromFeb.totalApplications()).isEqualTo(1);
+        assertThat(fromFeb.offerApplications()).isEqualTo(1);
+        assertThat(fromFeb.offerConversionRate()).isEqualTo(100.0);
+
+        when(applicationRepository.findByUserIdAndApplicationDateBetween(
+                1L, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31)))
+                .thenReturn(List.of(jan, mar));
+
+        AnalyticsResponse q1 = service.getAnalytics(1L, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31));
+        assertThat(q1.monthlyTrends()).hasSize(3);
+        assertThat(q1.monthlyTrends().get(0).month()).isEqualTo("2026-01");
+        assertThat(q1.monthlyTrends().get(1).month()).isEqualTo("2026-02");
+        assertThat(q1.monthlyTrends().get(1).count()).isZero();
+        assertThat(q1.monthlyTrends().get(2).month()).isEqualTo("2026-03");
+    }
+
     private JobApplication app(
             Long id,
             User user,

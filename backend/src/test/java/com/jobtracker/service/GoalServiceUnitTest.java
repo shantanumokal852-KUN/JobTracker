@@ -120,4 +120,33 @@ class GoalServiceUnitTest {
         assertThatThrownBy(() -> service.createGoal(1L, duplicate))
                 .isInstanceOf(ConflictException.class);
     }
+
+    @Test
+    void createMonthlyGoalShouldHandleLeapYearAndCapProgressAtHundredPercent() {
+        User user = new User();
+        user.setId(1L);
+        LocalDate febLeapStart = LocalDate.of(2024, 2, 1);
+        LocalDate febLeapEnd = LocalDate.of(2024, 2, 29);
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(goalRepository.findByUserIdAndPeriodTypeAndStartDate(1L, GoalPeriodType.MONTHLY, febLeapStart))
+                .thenReturn(Optional.empty());
+        when(goalRepository.save(any(Goal.class))).thenAnswer(inv -> {
+            Goal g = inv.getArgument(0);
+            g.setId(30L);
+            return g;
+        });
+        when(applicationRepository.countByUserIdAndApplicationDateBetween(1L, febLeapStart, febLeapEnd))
+                .thenReturn(15L);
+
+        GoalResponse response = service.createGoal(
+                1L,
+                new GoalRequest(GoalPeriodType.MONTHLY, 10, febLeapStart, null, null)
+        );
+
+        assertThat(response.endDate()).isEqualTo(febLeapEnd);
+        assertThat(response.completedCount()).isEqualTo(15L);
+        assertThat(response.progressPercentage()).isEqualTo(100.0);
+        assertThat(response.achieved()).isTrue();
+    }
 }
