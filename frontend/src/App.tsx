@@ -5,8 +5,10 @@ import { PublicOnlyRoute } from './components/PublicOnlyRoute';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AddApplicationPage } from './pages/AddApplicationPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { ApplicationDetailsPage } from './pages/ApplicationDetailsPage';
 import { ApplicationsPage } from './pages/ApplicationsPage';
+import { DashboardPage } from './pages/DashboardPage';
 import { EditApplicationPage } from './pages/EditApplicationPage';
 import { InterviewsPage } from './pages/InterviewsPage';
 import { LandingPage } from './pages/LandingPage';
@@ -31,31 +33,13 @@ export function App() {
 
             <Route element={<ProtectedRoute />}>
               <Route element={<AppLayout />}>
-                <Route
-                  path="/dashboard"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Dashboard"
-                      description="Overview of your applications, upcoming interviews, and recent activity."
-                      phaseLabel="Phase 8"
-                    />
-                  }
-                />
+                <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/applications" element={<ApplicationsPage />} />
                 <Route path="/applications/new" element={<AddApplicationPage />} />
                 <Route path="/applications/:id" element={<ApplicationDetailsPage />} />
                 <Route path="/applications/:id/edit" element={<EditApplicationPage />} />
                 <Route path="/interviews" element={<InterviewsPage />} />
-                <Route
-                  path="/analytics"
-                  element={
-                    <ModulePlaceholderPage
-                      title="Analytics"
-                      description="Conversion rates, monthly activity, and source breakdown."
-                      phaseLabel="Phase 8"
-                    />
-                  }
-                />
+                <Route path="/analytics" element={<AnalyticsPage />} />
                 <Route
                   path="/goals"
                   element={
