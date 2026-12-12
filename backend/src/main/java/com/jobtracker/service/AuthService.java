@@ -20,6 +20,7 @@ import com.jobtracker.security.JwtProperties;
 import com.jobtracker.security.JwtService;
 import com.jobtracker.util.TokenHashUtil;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -90,15 +91,21 @@ public class AuthService {
         return issueTokens(user);
     }
 
-    @Transactional(noRollbackFor = UnauthorizedException.class)
+    @Transactional(noRollbackFor = {UnauthorizedException.class, DisabledException.class})
     public AuthResponse refresh(RefreshTokenRequest request) {
         String tokenHash = TokenHashUtil.sha256Hex(request.refreshToken().trim());
         RefreshToken storedToken = refreshTokenRepository.findByToken(tokenHash)
                 .orElseThrow(() -> new UnauthorizedException("Invalid refresh token"));
 
+        User user = storedToken.getUser();
+        if (!user.isEnabled()) {
+            refreshTokenRepository.revokeAllActiveTokensByUserId(user.getId());
+            throw new DisabledException("User account is disabled");
+        }
+
         if (storedToken.isRevoked()) {
             // Possible token reuse: revoke all active sessions for this user.
-            refreshTokenRepository.revokeAllActiveTokensByUserId(storedToken.getUser().getId());
+            refreshTokenRepository.revokeAllActiveTokensByUserId(user.getId());
             throw new UnauthorizedException("Refresh token has been revoked");
         }
 
@@ -111,7 +118,7 @@ public class AuthService {
         storedToken.setRevoked(true);
         refreshTokenRepository.save(storedToken);
 
-        return issueTokens(storedToken.getUser());
+        return issueTokens(user);
     }
 
     @Transactional

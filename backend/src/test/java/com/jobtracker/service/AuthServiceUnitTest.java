@@ -1,6 +1,7 @@
 package com.jobtracker.service;
 
 import com.jobtracker.dto.auth.AuthResponse;
+import com.jobtracker.dto.auth.RefreshTokenRequest;
 import com.jobtracker.dto.auth.RegisterRequest;
 import com.jobtracker.entity.RefreshToken;
 import com.jobtracker.entity.User;
@@ -11,17 +12,24 @@ import com.jobtracker.repository.RefreshTokenRepository;
 import com.jobtracker.repository.UserRepository;
 import com.jobtracker.security.JwtProperties;
 import com.jobtracker.security.JwtService;
+import com.jobtracker.util.TokenHashUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -89,5 +97,63 @@ class AuthServiceUnitTest {
         assertThatThrownBy(() -> authService.register(request))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("already exists");
+    }
+
+    @Test
+    void refreshShouldRotateTokensForEnabledUser() {
+        User user = new User();
+        user.setId(7L);
+        user.setFullName("Enabled User");
+        user.setEmail("enabled@example.com");
+        user.setPasswordHash("hash");
+        user.setRole(Role.USER);
+        user.setEnabled(true);
+
+        String rawToken = "valid-raw-refresh-token";
+        RefreshToken stored = new RefreshToken();
+        stored.setId(100L);
+        stored.setUser(user);
+        stored.setToken(TokenHashUtil.sha256Hex(rawToken));
+        stored.setExpiresAt(Instant.now().plus(1, ChronoUnit.DAYS));
+        stored.setRevoked(false);
+
+        when(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex(rawToken))).thenReturn(Optional.of(stored));
+        when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthResponse response = authService.refresh(new RefreshTokenRequest(rawToken));
+
+        assertThat(stored.isRevoked()).isTrue();
+        assertThat(response.accessToken()).isNotBlank();
+        assertThat(response.refreshToken()).isNotBlank();
+        assertThat(response.refreshToken()).isNotEqualTo(rawToken);
+        assertThat(response.user().email()).isEqualTo("enabled@example.com");
+    }
+
+    @Test
+    void refreshShouldRejectDisabledUserRevokeActiveTokensAndIssueNothing() {
+        User user = new User();
+        user.setId(9L);
+        user.setFullName("Disabled User");
+        user.setEmail("disabled@example.com");
+        user.setPasswordHash("hash");
+        user.setRole(Role.USER);
+        user.setEnabled(false);
+
+        String rawToken = "disabled-user-refresh-token";
+        RefreshToken stored = new RefreshToken();
+        stored.setId(101L);
+        stored.setUser(user);
+        stored.setToken(TokenHashUtil.sha256Hex(rawToken));
+        stored.setExpiresAt(Instant.now().plus(1, ChronoUnit.DAYS));
+        stored.setRevoked(false);
+
+        when(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex(rawToken))).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> authService.refresh(new RefreshTokenRequest(rawToken)))
+                .isInstanceOf(DisabledException.class)
+                .hasMessageContaining("disabled");
+
+        verify(refreshTokenRepository).revokeAllActiveTokensByUserId(9L);
+        verify(refreshTokenRepository, never()).save(any(RefreshToken.class));
     }
 }

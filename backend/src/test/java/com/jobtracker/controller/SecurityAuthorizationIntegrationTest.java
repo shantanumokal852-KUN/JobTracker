@@ -93,7 +93,7 @@ class SecurityAuthorizationIntegrationTest {
     }
 
     @Test
-    void shouldBlockDisabledUserLoginAndAccess() throws Exception {
+    void shouldBlockDisabledUserLoginAccessAndRefresh() throws Exception {
         RegisterRequest register = new RegisterRequest("Disabled User", "disabled@example.com", "StrongPass123!");
         MvcResult regResult = mockMvc.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -101,8 +101,9 @@ class SecurityAuthorizationIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
 
-        String accessToken = objectMapper.readTree(regResult.getResponse().getContentAsString())
-                .get("accessToken").asText();
+        JsonNode regJson = objectMapper.readTree(regResult.getResponse().getContentAsString());
+        String accessToken = regJson.get("accessToken").asText();
+        String refreshToken = regJson.get("refreshToken").asText();
 
         User user = userRepository.findByEmailIgnoreCase("disabled@example.com").orElseThrow();
         user.setEnabled(false);
@@ -116,6 +117,20 @@ class SecurityAuthorizationIntegrationTest {
         mockMvc.perform(get("/api/v1/applications")
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.message").value("User account is disabled"))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist());
+
+        assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex(refreshToken)))
+                .isPresent()
+                .get()
+                .satisfies(token -> assertThat(token.isRevoked()).isTrue());
     }
 
     @Test
