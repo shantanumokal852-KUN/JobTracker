@@ -17,3 +17,15 @@ app:
     secret: dGVzdC1zZWNyZXQta2V5LWZvci1qdW5pdC10ZXN0cy1tdXN0LWJlLTI1Ni1iaXRzLWxvbmc=
     access-expiration-ms: 900000
     refresh-expiration-ms: 604800000
+  rate-limit:
+    enabled: true
+    trust-forwarded-headers: false
+    login:
+      max-requests: 100
+      window-seconds: 60
+    register:
+      max-requests: 100
+      window-seconds: 60
+    refresh:
+      max-requests: 100
+      window-seconds: 60
