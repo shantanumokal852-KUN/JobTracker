@@ -332,6 +332,76 @@ class JobApplicationControllerIntegrationTest {
         assertThat(followUpRepository.count()).isZero();
     }
 
+    @Test
+    void shouldValidateJobUrlAcceptingHttpHttpsAndRejectingUnsafeOrMalformedUrls() throws Exception {
+        String token = registerAndGetToken("URL Tester", "url-app@example.com");
+
+        for (String validUrl : new String[]{
+                "http://careers.example.com/jobs/1",
+                "https://careers.example.com/jobs/2?ref=board",
+                "   "
+        }) {
+            ApplicationRequest validReq = new ApplicationRequest(
+                    "Acme",
+                    "SWE",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    validUrl,
+                    LocalDate.of(2026, 12, 1),
+                    ApplicationStatus.APPLIED,
+                    null,
+                    null
+            );
+            mockMvc.perform(post("/api/v1/applications")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(validReq)))
+                    .andExpect(status().isCreated());
+        }
+
+        long appId = createApp(token, "Beta", "Backend", LocalDate.of(2026, 12, 2), ApplicationStatus.SAVED);
+
+        for (String invalidUrl : new String[]{
+                "javascript:alert(1)",
+                "data:text/html,<script>alert(1)</script>",
+                "file:///etc/passwd",
+                "not-a-url"
+        }) {
+            ApplicationRequest invalidReq = new ApplicationRequest(
+                    "Beta",
+                    "Backend",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    invalidUrl,
+                    LocalDate.of(2026, 12, 2),
+                    ApplicationStatus.SAVED,
+                    null,
+                    null
+            );
+            mockMvc.perform(post("/api/v1/applications")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(invalidReq)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Validation failed"))
+                    .andExpect(jsonPath("$.fieldErrors.jobUrl").exists());
+
+            mockMvc.perform(put("/api/v1/applications/{id}", appId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(invalidReq)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Validation failed"))
+                    .andExpect(jsonPath("$.fieldErrors.jobUrl").exists());
+        }
+    }
+
     private String registerAndGetToken(String fullName, String email) throws Exception {
         RegisterRequest register = new RegisterRequest(fullName, email, "StrongPass123!");
         MvcResult result = mockMvc.perform(post("/api/v1/auth/register")

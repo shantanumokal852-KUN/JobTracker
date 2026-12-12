@@ -2,6 +2,7 @@ package com.jobtracker.dto.interview;
 
 import com.jobtracker.entity.enums.InterviewOutcome;
 import com.jobtracker.entity.enums.InterviewType;
+import com.jobtracker.validation.SafeHttpUrl;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -28,6 +29,7 @@ public record InterviewRequest(
         String interviewerName,
 
         @Size(max = 500, message = "Meeting link must not exceed 500 characters")
+        @SafeHttpUrl(message = "Meeting link must be a valid HTTP or HTTPS URL")
         String meetingLink,
 
         String notes,

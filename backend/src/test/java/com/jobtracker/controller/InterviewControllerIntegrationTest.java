@@ -266,6 +266,76 @@ class InterviewControllerIntegrationTest {
                 .andExpect(jsonPath("$.fieldErrors.interviewRound").exists());
     }
 
+    @Test
+    void shouldValidateMeetingLinkAcceptingHttpHttpsAndRejectingUnsafeOrMalformedUrls() throws Exception {
+        String token = registerAndGetToken("Interview URL Tester", "url-int@example.com");
+        long appId = createApplication(token, "Stripe", "SWE Intern");
+
+        for (String validLink : new String[]{
+                "http://meet.example.com/room-1",
+                "https://zoom.us/j/123456789",
+                "   "
+        }) {
+            InterviewRequest validReq = new InterviewRequest(
+                    appId,
+                    Instant.now().plus(2, ChronoUnit.DAYS),
+                    InterviewType.TECHNICAL,
+                    1,
+                    null,
+                    validLink,
+                    null,
+                    InterviewOutcome.PENDING
+            );
+            mockMvc.perform(post("/api/v1/interviews")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(validReq)))
+                    .andExpect(status().isCreated());
+        }
+
+        long interviewId = createInterview(
+                token,
+                appId,
+                Instant.now().plus(3, ChronoUnit.DAYS),
+                InterviewType.FINAL,
+                2,
+                InterviewOutcome.PENDING
+        );
+
+        for (String invalidLink : new String[]{
+                "javascript:alert(1)",
+                "data:text/html,hi",
+                "file:///C:/secret.txt",
+                "malformed-meeting-link"
+        }) {
+            InterviewRequest invalidReq = new InterviewRequest(
+                    appId,
+                    Instant.now().plus(3, ChronoUnit.DAYS),
+                    InterviewType.FINAL,
+                    2,
+                    null,
+                    invalidLink,
+                    null,
+                    InterviewOutcome.PENDING
+            );
+            mockMvc.perform(post("/api/v1/interviews")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(invalidReq)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Validation failed"))
+                    .andExpect(jsonPath("$.fieldErrors.meetingLink").exists());
+
+            mockMvc.perform(put("/api/v1/interviews/{id}", interviewId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(invalidReq)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Validation failed"))
+                    .andExpect(jsonPath("$.fieldErrors.meetingLink").exists());
+        }
+    }
+
     private String registerAndGetToken(String fullName, String email) throws Exception {
         RegisterRequest register = new RegisterRequest(fullName, email, "StrongPass123!");
         MvcResult result = mockMvc.perform(post("/api/v1/auth/register")
