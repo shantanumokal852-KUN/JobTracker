@@ -16,13 +16,18 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -125,5 +130,53 @@ class FollowUpServiceUnitTest {
         assertThatThrownBy(() -> service.listFollowUps(1L, "invalid", null))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Invalid filter");
+    }
+
+    @Test
+    void listFollowUpsShouldUseDatabaseFiltersAndUtcTodayBoundaries() {
+        Clock fixedUtc = Clock.fixed(Instant.parse("2026-12-13T23:45:00Z"), ZoneOffset.UTC);
+        FollowUpService utcService = new FollowUpService(
+                followUpRepository,
+                jobApplicationService,
+                activityLogService,
+                new FollowUpMapper(),
+                fixedUtc
+        );
+
+        User user = new User();
+        user.setId(1L);
+        JobApplication app = new JobApplication();
+        app.setId(10L);
+        app.setUser(user);
+        app.setCompanyName("Acme");
+        app.setJobTitle("SWE");
+
+        FollowUp dueToday = new FollowUp();
+        dueToday.setId(41L);
+        dueToday.setUser(user);
+        dueToday.setApplication(app);
+        dueToday.setFollowUpDate(LocalDate.of(2026, 12, 13));
+        dueToday.setCompleted(false);
+
+        FollowUp completed = new FollowUp();
+        completed.setId(42L);
+        completed.setUser(user);
+        completed.setApplication(app);
+        completed.setFollowUpDate(LocalDate.of(2026, 12, 10));
+        completed.setCompleted(true);
+
+        LocalDate expectedUtcToday = LocalDate.of(2026, 12, 13);
+        when(followUpRepository.findUpcomingByUserId(1L, expectedUtcToday)).thenReturn(List.of(dueToday));
+        when(followUpRepository.findCompletedByUserId(1L)).thenReturn(List.of(completed));
+
+        List<FollowUpResponse> upcomingResults = utcService.listFollowUps(1L, "upcoming", null);
+        assertThat(upcomingResults).hasSize(1);
+        assertThat(upcomingResults.get(0).overdue()).isFalse();
+
+        List<FollowUpResponse> completedResults = utcService.listFollowUps(1L, "completed", null);
+        assertThat(completedResults).hasSize(1);
+        assertThat(completedResults.get(0).completed()).isTrue();
+
+        verify(followUpRepository, never()).findAllByUserId(1L);
     }
 }

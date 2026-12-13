@@ -18,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 
 @Service
 public class GoalService {
@@ -44,9 +46,37 @@ public class GoalService {
 
     @Transactional(readOnly = true)
     public List<GoalResponse> listGoals(Long userId) {
-        return goalRepository.findByUserIdOrderByStartDateDesc(userId)
-                .stream()
-                .map(goal -> toEnrichedResponse(userId, goal))
+        List<Goal> goals = goalRepository.findByUserIdOrderByStartDateDesc(userId);
+        if (goals.isEmpty()) {
+            return List.of();
+        }
+
+        LocalDate minStart = goals.stream()
+                .map(Goal::getStartDate)
+                .min(LocalDate::compareTo)
+                .orElseThrow();
+        LocalDate maxEnd = goals.stream()
+                .map(Goal::getEndDate)
+                .max(LocalDate::compareTo)
+                .orElseThrow();
+
+        NavigableMap<LocalDate, Long> dailyCounts = new TreeMap<>();
+        for (Object[] row : applicationRepository.countDailyByUserIdAndDateBetween(userId, minStart, maxEnd)) {
+            LocalDate date = (LocalDate) row[0];
+            long count = ((Number) row[1]).longValue();
+            dailyCounts.put(date, count);
+        }
+
+        return goals.stream()
+                .map(goal -> {
+                    long completedCount = dailyCounts
+                            .subMap(goal.getStartDate(), true, goal.getEndDate(), true)
+                            .values()
+                            .stream()
+                            .mapToLong(Long::longValue)
+                            .sum();
+                    return goalMapper.toResponse(goal, completedCount);
+                })
                 .toList();
     }
 

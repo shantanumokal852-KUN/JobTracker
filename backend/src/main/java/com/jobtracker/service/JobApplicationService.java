@@ -59,9 +59,10 @@ public class JobApplicationService {
         Pageable pageable = PageRequest.of(safePage, safeSize, sort);
 
         String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
-        Page<ApplicationResponse> result = applicationRepository
-                .searchUserApplications(userId, status, normalizedSearch, pageable)
-                .map(applicationMapper::toResponse);
+        Page<JobApplication> entityPage = normalizedSearch == null
+                ? applicationRepository.findUserApplications(userId, status, pageable)
+                : applicationRepository.searchUserApplications(userId, status, normalizedSearch, pageable);
+        Page<ApplicationResponse> result = entityPage.map(applicationMapper::toResponse);
 
         return PagedResponse.from(result);
     }

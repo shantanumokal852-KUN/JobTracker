@@ -26,6 +26,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -85,12 +86,13 @@ class GoalFollowUpControllerIntegrationTest {
         String aliceToken = registerAndGetToken("Alice", "alice-goals@example.com");
         String bobToken = registerAndGetToken("Bob", "bob-goals@example.com");
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
         LocalDate weekStart = today.minusDays(2);
         LocalDate weekEnd = weekStart.plusDays(6);
 
         createApp(aliceToken, "Stripe", "SWE Intern", today);
         createApp(aliceToken, "GitHub", "Java Dev", today.minusDays(1));
+        createApp(aliceToken, "Linear", "Backend Dev", today.minusDays(15)); // Outside weekly goal, inside 30d goal
         createApp(bobToken, "Google", "SWE", today); // Must not count toward Alice's goal
 
         GoalRequest createWeekly = new GoalRequest(
@@ -112,6 +114,27 @@ class GoalFollowUpControllerIntegrationTest {
                 .andExpect(jsonPath("$.progressPercentage").value(50.0))
                 .andExpect(jsonPath("$.achieved").value(false))
                 .andReturn();
+
+        // Add second goal covering a wider range to verify batched listGoals counts
+        mockMvc.perform(post("/api/v1/goals")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new GoalRequest(
+                                GoalPeriodType.MONTHLY,
+                                10,
+                                today.minusDays(20),
+                                today.plusDays(5),
+                                "Rolling Month"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.completedCount").value(3));
+
+        mockMvc.perform(get("/api/v1/goals")
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].completedCount").value(2))
+                .andExpect(jsonPath("$[1].completedCount").value(3));
 
         long goalId = objectMapper.readTree(createResult.getResponse().getContentAsString()).get("id").asLong();
 
@@ -154,10 +177,11 @@ class GoalFollowUpControllerIntegrationTest {
         String aliceToken = registerAndGetToken("Alice", "alice-fu@example.com");
         String bobToken = registerAndGetToken("Bob", "bob-fu@example.com");
 
-        long appId = createApp(aliceToken, "Datadog", "Platform Intern", LocalDate.now().minusDays(5));
+        LocalDate utcToday = LocalDate.now(ZoneOffset.UTC);
+        long appId = createApp(aliceToken, "Datadog", "Platform Intern", utcToday.minusDays(5));
 
-        LocalDate pastDate = LocalDate.now().minusDays(2);
-        LocalDate futureDate = LocalDate.now().plusDays(3);
+        LocalDate pastDate = utcToday.minusDays(2);
+        LocalDate futureDate = utcToday.plusDays(3);
 
         MvcResult overdueResult = mockMvc.perform(post("/api/v1/follow-ups")
                         .header("Authorization", "Bearer " + aliceToken)
@@ -175,9 +199,26 @@ class GoalFollowUpControllerIntegrationTest {
                         .header("Authorization", "Bearer " + aliceToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
+                                new FollowUpRequest(appId, utcToday, "Due today boundary check"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.overdue").value(false));
+
+        mockMvc.perform(post("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
                                 new FollowUpRequest(appId, futureDate, "Second check-in"))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.overdue").value(false));
+
+        // Upcoming filter uses DB query and includes due-today + future (sorted ascending)
+        mockMvc.perform(get("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .param("filter", "upcoming"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].followUpDate").value(utcToday.toString()))
+                .andExpect(jsonPath("$[1].followUpDate").value(futureDate.toString()));
 
         // Overdue filter returns 1
         mockMvc.perform(get("/api/v1/follow-ups")

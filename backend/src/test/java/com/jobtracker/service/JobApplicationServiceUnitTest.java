@@ -141,6 +141,26 @@ class JobApplicationServiceUnitTest {
     }
 
     @Test
+    void listApplicationsWithoutSearchShouldUseNonWildcardRepositoryQuery() {
+        JobApplication entity = buildApplication(8L, 1L, ApplicationStatus.APPLIED);
+        when(applicationRepository.findUserApplications(eq(1L), eq(ApplicationStatus.APPLIED), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(entity)));
+
+        PagedResponse<ApplicationResponse> page = service.listApplications(
+                1L,
+                ApplicationStatus.APPLIED,
+                "   ",
+                0,
+                10,
+                "desc"
+        );
+
+        assertThat(page.content()).hasSize(1);
+        verify(applicationRepository).findUserApplications(eq(1L), eq(ApplicationStatus.APPLIED), any(Pageable.class));
+        verify(applicationRepository, never()).searchUserApplications(any(), any(), any(), any());
+    }
+
+    @Test
     void updateStatusShouldSkipSaveWhenStatusUnchangedAndLogWhenChanged() {
         JobApplication app = buildApplication(7L, 1L, ApplicationStatus.APPLIED);
         when(applicationRepository.findByIdAndUserId(7L, 1L)).thenReturn(Optional.of(app));

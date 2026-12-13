@@ -10,12 +10,13 @@ import com.jobtracker.exception.BadRequestException;
 import com.jobtracker.exception.ResourceNotFoundException;
 import com.jobtracker.mapper.FollowUpMapper;
 import com.jobtracker.repository.FollowUpRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -26,6 +27,7 @@ public class FollowUpService {
     private final JobApplicationService jobApplicationService;
     private final ActivityLogService activityLogService;
     private final FollowUpMapper followUpMapper;
+    private final Clock clock;
 
     public FollowUpService(
             FollowUpRepository followUpRepository,
@@ -33,15 +35,27 @@ public class FollowUpService {
             ActivityLogService activityLogService,
             FollowUpMapper followUpMapper
     ) {
+        this(followUpRepository, jobApplicationService, activityLogService, followUpMapper, Clock.systemUTC());
+    }
+
+    @Autowired
+    public FollowUpService(
+            FollowUpRepository followUpRepository,
+            JobApplicationService jobApplicationService,
+            ActivityLogService activityLogService,
+            FollowUpMapper followUpMapper,
+            Clock clock
+    ) {
         this.followUpRepository = followUpRepository;
         this.jobApplicationService = jobApplicationService;
         this.activityLogService = activityLogService;
         this.followUpMapper = followUpMapper;
+        this.clock = clock;
     }
 
     @Transactional(readOnly = true)
     public List<FollowUpResponse> listFollowUps(Long userId, String filter, Long applicationId) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
 
         if (applicationId != null) {
             jobApplicationService.findOwnedApplication(userId, applicationId);
@@ -58,13 +72,8 @@ public class FollowUpService {
         List<FollowUp> results = switch (normalizedFilter) {
             case "all" -> followUpRepository.findAllByUserId(userId);
             case "overdue" -> followUpRepository.findOverdueByUserId(userId, today);
-            case "upcoming" -> followUpRepository.findAllByUserId(userId).stream()
-                    .filter(f -> !f.isCompleted() && !f.getFollowUpDate().isBefore(today))
-                    .toList();
-            case "completed" -> followUpRepository.findAllByUserId(userId).stream()
-                    .filter(FollowUp::isCompleted)
-                    .sorted(Comparator.comparing(FollowUp::getFollowUpDate).reversed())
-                    .toList();
+            case "upcoming" -> followUpRepository.findUpcomingByUserId(userId, today);
+            case "completed" -> followUpRepository.findCompletedByUserId(userId);
             default -> throw new BadRequestException(
                     "Invalid filter. Allowed values: all, overdue, upcoming, completed"
             );
@@ -78,7 +87,7 @@ public class FollowUpService {
     @Transactional(readOnly = true)
     public FollowUpResponse getFollowUp(Long userId, Long followUpId) {
         FollowUp followUp = findOwnedFollowUp(userId, followUpId);
-        return followUpMapper.toResponse(followUp, LocalDate.now());
+        return followUpMapper.toResponse(followUp, LocalDate.now(clock));
     }
 
     @Transactional
@@ -102,7 +111,7 @@ public class FollowUpService {
                 "Scheduled follow-up for " + application.getCompanyName() + " (" + application.getJobTitle()
                         + ") on " + saved.getFollowUpDate()
         );
-        return followUpMapper.toResponse(saved, LocalDate.now());
+        return followUpMapper.toResponse(saved, LocalDate.now(clock));
     }
 
     @Transactional
@@ -119,17 +128,18 @@ public class FollowUpService {
         existing.setNotes(followUpMapper.trimToNull(request.notes()));
 
         FollowUp saved = followUpRepository.save(existing);
-        return followUpMapper.toResponse(saved, LocalDate.now());
+        return followUpMapper.toResponse(saved, LocalDate.now(clock));
     }
 
     @Transactional
     public FollowUpResponse updateCompletion(Long userId, Long followUpId, FollowUpCompleteRequest request) {
         FollowUp existing = findOwnedFollowUp(userId, followUpId);
         boolean nextCompleted = Boolean.TRUE.equals(request.completed());
+        LocalDate today = LocalDate.now(clock);
 
         if (nextCompleted && !existing.isCompleted()) {
             existing.setCompleted(true);
-            existing.setCompletedAt(Instant.now());
+            existing.setCompletedAt(Instant.now(clock));
             FollowUp saved = followUpRepository.save(existing);
             JobApplication application = saved.getApplication();
             activityLogService.record(
@@ -140,17 +150,17 @@ public class FollowUpService {
                     saved.getId(),
                     "Completed follow-up for " + application.getCompanyName() + " (" + application.getJobTitle() + ")"
             );
-            return followUpMapper.toResponse(saved, LocalDate.now());
+            return followUpMapper.toResponse(saved, today);
         }
 
         if (!nextCompleted && existing.isCompleted()) {
             existing.setCompleted(false);
             existing.setCompletedAt(null);
             FollowUp saved = followUpRepository.save(existing);
-            return followUpMapper.toResponse(saved, LocalDate.now());
+            return followUpMapper.toResponse(saved, today);
         }
 
-        return followUpMapper.toResponse(existing, LocalDate.now());
+        return followUpMapper.toResponse(existing, today);
     }
 
     @Transactional

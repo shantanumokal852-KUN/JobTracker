@@ -20,6 +20,12 @@ public interface FollowUpRepository extends JpaRepository<FollowUp, Long> {
     @Query("SELECT f FROM FollowUp f JOIN FETCH f.application a WHERE f.user.id = :userId AND f.completed = false AND f.followUpDate < :today ORDER BY f.followUpDate ASC")
     List<FollowUp> findOverdueByUserId(@Param("userId") Long userId, @Param("today") LocalDate today);
 
+    @Query("SELECT f FROM FollowUp f JOIN FETCH f.application a WHERE f.user.id = :userId AND f.completed = false AND f.followUpDate >= :today ORDER BY f.followUpDate ASC")
+    List<FollowUp> findUpcomingByUserId(@Param("userId") Long userId, @Param("today") LocalDate today);
+
+    @Query("SELECT f FROM FollowUp f JOIN FETCH f.application a WHERE f.user.id = :userId AND f.completed = true ORDER BY f.followUpDate DESC")
+    List<FollowUp> findCompletedByUserId(@Param("userId") Long userId);
+
     @Query("SELECT f FROM FollowUp f JOIN FETCH f.application a WHERE f.application.id = :applicationId AND f.user.id = :userId ORDER BY f.followUpDate ASC")
     List<FollowUp> findByApplicationIdAndUserId(@Param("applicationId") Long applicationId, @Param("userId") Long userId);
 }

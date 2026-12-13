@@ -12,9 +12,11 @@ import com.jobtracker.exception.BadRequestException;
 import com.jobtracker.exception.ResourceNotFoundException;
 import com.jobtracker.mapper.InterviewMapper;
 import com.jobtracker.repository.InterviewRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -26,6 +28,7 @@ public class InterviewService {
     private final JobApplicationService jobApplicationService;
     private final ActivityLogService activityLogService;
     private final InterviewMapper interviewMapper;
+    private final Clock clock;
 
     public InterviewService(
             InterviewRepository interviewRepository,
@@ -33,10 +36,22 @@ public class InterviewService {
             ActivityLogService activityLogService,
             InterviewMapper interviewMapper
     ) {
+        this(interviewRepository, jobApplicationService, activityLogService, interviewMapper, Clock.systemUTC());
+    }
+
+    @Autowired
+    public InterviewService(
+            InterviewRepository interviewRepository,
+            JobApplicationService jobApplicationService,
+            ActivityLogService activityLogService,
+            InterviewMapper interviewMapper,
+            Clock clock
+    ) {
         this.interviewRepository = interviewRepository;
         this.jobApplicationService = jobApplicationService;
         this.activityLogService = activityLogService;
         this.interviewMapper = interviewMapper;
+        this.clock = clock;
     }
 
     @Transactional(readOnly = true)
@@ -53,7 +68,7 @@ public class InterviewService {
                 ? "all"
                 : filter.trim().toLowerCase(Locale.ROOT);
 
-        Instant now = Instant.now();
+        Instant now = Instant.now(clock);
         List<Interview> results = switch (normalizedFilter) {
             case "all" -> interviewRepository.findAllByUserId(userId);
             case "upcoming" -> interviewRepository.findUpcomingByUserId(userId, now, InterviewOutcome.PENDING);

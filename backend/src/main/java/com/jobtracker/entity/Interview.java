@@ -24,7 +24,8 @@ import java.time.Instant;
         indexes = {
                 @Index(name = "idx_interviews_application_id", columnList = "application_id"),
                 @Index(name = "idx_interviews_date", columnList = "interview_date"),
-                @Index(name = "idx_interviews_outcome", columnList = "outcome")
+                @Index(name = "idx_interviews_outcome", columnList = "outcome"),
+                @Index(name = "idx_interviews_app_outcome_date", columnList = "application_id, outcome, interview_date")
         }
 )
 public class Interview extends BaseEntity {

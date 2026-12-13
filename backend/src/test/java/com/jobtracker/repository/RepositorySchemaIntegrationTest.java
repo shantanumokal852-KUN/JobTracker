@@ -15,16 +15,21 @@ import com.jobtracker.entity.enums.InterviewType;
 import com.jobtracker.entity.enums.JobType;
 import com.jobtracker.entity.enums.Role;
 import com.jobtracker.entity.enums.WorkMode;
+import com.jobtracker.util.TokenHashUtil;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -69,10 +74,21 @@ class RepositorySchemaIntegrationTest {
 
         RefreshToken token = new RefreshToken();
         token.setUser(user);
-        token.setToken("sample-refresh-token-123");
+        token.setToken(TokenHashUtil.sha256Hex("sample-refresh-token-123"));
         token.setExpiresAt(Instant.now().plus(7, ChronoUnit.DAYS));
         token = refreshTokenRepository.save(token);
-        assertThat(refreshTokenRepository.findByToken("sample-refresh-token-123")).isPresent();
+        assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex("sample-refresh-token-123"))).isPresent();
+
+        RefreshToken expiredToken = new RefreshToken();
+        expiredToken.setUser(user);
+        expiredToken.setToken(TokenHashUtil.sha256Hex("expired-refresh-token"));
+        expiredToken.setExpiresAt(Instant.now().minus(1, ChronoUnit.DAYS));
+        refreshTokenRepository.save(expiredToken);
+        int deleted = refreshTokenRepository.deleteExpiredBefore(Instant.now());
+        assertThat(deleted).isEqualTo(1);
+        assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex("sample-refresh-token-123"))).isPresent();
+
+        LocalDate utcToday = LocalDate.now(ZoneOffset.UTC);
 
         JobApplication app = new JobApplication();
         app.setUser(user);
@@ -81,10 +97,25 @@ class RepositorySchemaIntegrationTest {
         app.setLocation("Remote");
         app.setJobType(JobType.INTERNSHIP);
         app.setWorkMode(WorkMode.REMOTE);
-        app.setApplicationDate(LocalDate.now());
+        app.setApplicationDate(utcToday);
         app.setStatus(ApplicationStatus.INTERVIEW);
         app.setSource("LinkedIn");
         app = applicationRepository.save(app);
+
+        User otherUser = new User();
+        otherUser.setFullName("Other User");
+        otherUser.setEmail("other@example.com");
+        otherUser.setPasswordHash("$2a$10$dummyhashedpasswordvalue1234567890");
+        otherUser.setRole(Role.USER);
+        otherUser = userRepository.save(otherUser);
+
+        JobApplication otherApp = new JobApplication();
+        otherApp.setUser(otherUser);
+        otherApp.setCompanyName("Other Corp");
+        otherApp.setJobTitle("Other Role");
+        otherApp.setApplicationDate(utcToday);
+        otherApp.setStatus(ApplicationStatus.OFFER);
+        applicationRepository.save(otherApp);
 
         Interview interview = new Interview();
         interview.setApplication(app);
@@ -95,25 +126,56 @@ class RepositorySchemaIntegrationTest {
         interview = interviewRepository.save(interview);
 
         assertThat(interviewRepository.findByApplicationIdAndUserId(app.getId(), user.getId())).hasSize(1);
-        assertThat(interviewRepository.findUpcomingByUserId(user.getId(), Instant.now(), InterviewOutcome.PENDING)).hasSize(1);
+        assertThat(interviewRepository.findUpcomingByUserId(user.getId(), Instant.now(), InterviewOutcome.PENDING, PageRequest.of(0, 5))).hasSize(1);
+        assertThat(interviewRepository.findDateAndOutcomeSince(user.getId(), Instant.now().minus(1, ChronoUnit.DAYS))).hasSize(1);
+
+        Page<JobApplication> page = applicationRepository.findUserApplications(
+                user.getId(),
+                ApplicationStatus.INTERVIEW,
+                PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "applicationDate"))
+        );
+        assertThat(page.getTotalElements()).isEqualTo(1);
+        assertThat(applicationRepository.countByStatusForUserAndDateRange(user.getId(), utcToday, utcToday)).hasSize(1);
+        assertThat(applicationRepository.countMonthlyForUserAndDateRange(user.getId(), utcToday, utcToday)).hasSize(1);
+        assertThat(applicationRepository.countInterviewedApplicationsForUserAndDateRange(
+                user.getId(), utcToday, utcToday, List.of(ApplicationStatus.INTERVIEW, ApplicationStatus.OFFER))).isEqualTo(1L);
+        assertThat(applicationRepository.countDailyByUserIdAndDateBetween(user.getId(), utcToday, utcToday)).hasSize(1);
 
         Goal goal = new Goal();
         goal.setUser(user);
         goal.setPeriodType(GoalPeriodType.WEEKLY);
         goal.setTargetCount(10);
-        goal.setStartDate(LocalDate.now().minusDays(2));
-        goal.setEndDate(LocalDate.now().plusDays(4));
+        goal.setStartDate(utcToday.minusDays(2));
+        goal.setEndDate(utcToday.plusDays(4));
         goal.setTitle("Weekly Target");
         goal = goalRepository.save(goal);
         assertThat(goalRepository.findByUserIdOrderByStartDateDesc(user.getId())).hasSize(1);
 
-        FollowUp followUp = new FollowUp();
-        followUp.setUser(user);
-        followUp.setApplication(app);
-        followUp.setFollowUpDate(LocalDate.now().minusDays(1));
-        followUp.setNotes("Send thank-you email");
-        followUp = followUpRepository.save(followUp);
-        assertThat(followUpRepository.findOverdueByUserId(user.getId(), LocalDate.now())).hasSize(1);
+        FollowUp overdueFu = new FollowUp();
+        overdueFu.setUser(user);
+        overdueFu.setApplication(app);
+        overdueFu.setFollowUpDate(utcToday.minusDays(1));
+        overdueFu.setNotes("Send thank-you email");
+        followUpRepository.save(overdueFu);
+
+        FollowUp dueTodayFu = new FollowUp();
+        dueTodayFu.setUser(user);
+        dueTodayFu.setApplication(app);
+        dueTodayFu.setFollowUpDate(utcToday);
+        dueTodayFu.setNotes("Check in today");
+        followUpRepository.save(dueTodayFu);
+
+        FollowUp completedFu = new FollowUp();
+        completedFu.setUser(user);
+        completedFu.setApplication(app);
+        completedFu.setFollowUpDate(utcToday.minusDays(3));
+        completedFu.setCompleted(true);
+        completedFu.setCompletedAt(Instant.now());
+        followUpRepository.save(completedFu);
+
+        assertThat(followUpRepository.findOverdueByUserId(user.getId(), utcToday)).hasSize(1);
+        assertThat(followUpRepository.findUpcomingByUserId(user.getId(), utcToday)).hasSize(1);
+        assertThat(followUpRepository.findCompletedByUserId(user.getId())).hasSize(1);
 
         ActivityLog log = new ActivityLog();
         log.setUser(user);

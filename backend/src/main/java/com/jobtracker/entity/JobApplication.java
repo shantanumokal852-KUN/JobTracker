@@ -30,6 +30,7 @@ import java.util.List;
                 @Index(name = "idx_applications_user_id", columnList = "user_id"),
                 @Index(name = "idx_applications_user_status", columnList = "user_id, status"),
                 @Index(name = "idx_applications_user_date", columnList = "user_id, application_date"),
+                @Index(name = "idx_applications_user_status_date", columnList = "user_id, status, application_date, created_at"),
                 @Index(name = "idx_applications_company", columnList = "company_name")
         }
 )

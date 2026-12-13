@@ -19,6 +19,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,6 +27,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -148,5 +151,49 @@ class GoalServiceUnitTest {
         assertThat(response.completedCount()).isEqualTo(15L);
         assertThat(response.progressPercentage()).isEqualTo(100.0);
         assertThat(response.achieved()).isTrue();
+    }
+
+    @Test
+    void listGoalsShouldBatchDailyCountsWithSingleQuery() {
+        User user = new User();
+        user.setId(1L);
+
+        Goal weekly = new Goal();
+        weekly.setId(1L);
+        weekly.setUser(user);
+        weekly.setPeriodType(GoalPeriodType.WEEKLY);
+        weekly.setTargetCount(5);
+        weekly.setStartDate(LocalDate.of(2026, 12, 7));
+        weekly.setEndDate(LocalDate.of(2026, 12, 13));
+
+        Goal monthly = new Goal();
+        monthly.setId(2L);
+        monthly.setUser(user);
+        monthly.setPeriodType(GoalPeriodType.MONTHLY);
+        monthly.setTargetCount(20);
+        monthly.setStartDate(LocalDate.of(2026, 12, 1));
+        monthly.setEndDate(LocalDate.of(2026, 12, 31));
+
+        when(goalRepository.findByUserIdOrderByStartDateDesc(1L)).thenReturn(List.of(weekly, monthly));
+        when(applicationRepository.countDailyByUserIdAndDateBetween(
+                1L, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31)))
+                .thenReturn(List.<Object[]>of(
+                        new Object[]{LocalDate.of(2026, 12, 3), 2L},
+                        new Object[]{LocalDate.of(2026, 12, 7), 3L},
+                        new Object[]{LocalDate.of(2026, 12, 13), 1L},
+                        new Object[]{LocalDate.of(2026, 12, 20), 4L}
+                ));
+
+        List<GoalResponse> goals = service.listGoals(1L);
+
+        assertThat(goals).hasSize(2);
+        assertThat(goals.get(0).id()).isEqualTo(1L);
+        assertThat(goals.get(0).completedCount()).isEqualTo(4L); // Dec 7 (3) + Dec 13 (1)
+        assertThat(goals.get(1).id()).isEqualTo(2L);
+        assertThat(goals.get(1).completedCount()).isEqualTo(10L); // All December dates
+
+        verify(applicationRepository, times(1))
+                .countDailyByUserIdAndDateBetween(1L, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+        verify(applicationRepository, never()).countByUserIdAndApplicationDateBetween(any(), any(), any());
     }
 }
