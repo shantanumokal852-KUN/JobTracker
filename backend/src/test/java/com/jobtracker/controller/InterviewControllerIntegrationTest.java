@@ -244,6 +244,29 @@ class InterviewControllerIntegrationTest {
                         .header("Authorization", "Bearer " + bobToken))
                 .andExpect(status().isNotFound());
 
+        // Alice cannot reassign her existing interview to Bob's application via PUT
+        long bobAppId = createApplication(bobToken, "Bob Corp", "Platform Engineer");
+        InterviewRequest reassignAttempt = new InterviewRequest(
+                bobAppId,
+                Instant.now().plus(2, ChronoUnit.DAYS),
+                InterviewType.TECHNICAL,
+                1,
+                "Updated Interviewer",
+                null,
+                null,
+                InterviewOutcome.PENDING
+        );
+        mockMvc.perform(put("/api/v1/interviews/{id}", aliceInterviewId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reassignAttempt)))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/interviews/{id}", aliceInterviewId)
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applicationId").value(aliceAppId));
+
         // Validation failure returns 400 with fieldErrors
         InterviewRequest invalidRequest = new InterviewRequest(
                 null,

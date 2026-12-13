@@ -151,6 +151,44 @@ class DashboardAnalyticsControllerIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void shouldHandleOpenEndedAndExactBoundaryAnalyticsDateFilters() throws Exception {
+        String token = registerAndGetToken("Boundary User", "boundary-ana@example.com");
+
+        createApp(token, "OctOne", "SWE", LocalDate.of(2026, 10, 1), ApplicationStatus.APPLIED, "LinkedIn");
+        createApp(token, "OctMid", "Backend", LocalDate.of(2026, 10, 15), ApplicationStatus.INTERVIEW, "Referral");
+        createApp(token, "NovEnd", "Platform", LocalDate.of(2026, 11, 30), ApplicationStatus.OFFER, "LinkedIn");
+
+        // Open-ended startDate (inclusive)
+        mockMvc.perform(get("/api/v1/analytics")
+                        .header("Authorization", "Bearer " + token)
+                        .param("startDate", "2026-10-15"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalApplications").value(2))
+                .andExpect(jsonPath("$.interviewedApplications").value(2))
+                .andExpect(jsonPath("$.offerApplications").value(1));
+
+        // Open-ended endDate (inclusive)
+        mockMvc.perform(get("/api/v1/analytics")
+                        .header("Authorization", "Bearer " + token)
+                        .param("endDate", "2026-10-15"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalApplications").value(2))
+                .andExpect(jsonPath("$.interviewedApplications").value(1))
+                .andExpect(jsonPath("$.offerApplications").value(0));
+
+        // Empty filtered range handles zero denominator safely
+        mockMvc.perform(get("/api/v1/analytics")
+                        .header("Authorization", "Bearer " + token)
+                        .param("startDate", "2026-12-01")
+                        .param("endDate", "2026-12-10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalApplications").value(0))
+                .andExpect(jsonPath("$.interviewConversionRate").value(0.0))
+                .andExpect(jsonPath("$.offerConversionRate").value(0.0))
+                .andExpect(jsonPath("$.rejectionRate").value(0.0));
+    }
+
     private String registerAndGetToken(String fullName, String email) throws Exception {
         RegisterRequest register = new RegisterRequest(fullName, email, "StrongPass123!");
         MvcResult result = mockMvc.perform(post("/api/v1/auth/register")

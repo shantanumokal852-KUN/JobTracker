@@ -28,6 +28,12 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -311,6 +317,99 @@ class GoalFollowUpControllerIntegrationTest {
         mockMvc.perform(delete("/api/v1/follow-ups/{id}", overdueId)
                         .header("Authorization", "Bearer " + aliceToken))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void shouldHandleFollowUpEdgeCasesReassignmentAndConcurrentDuplicateGoals() throws Exception {
+        String aliceToken = registerAndGetToken("Alice Edge", "alice-edge@example.com");
+        String bobToken = registerAndGetToken("Bob Edge", "bob-edge@example.com");
+
+        LocalDate utcToday = LocalDate.now(ZoneOffset.UTC);
+        long aliceAppId = createApp(aliceToken, "Stripe", "SWE Intern", utcToday.minusDays(5));
+        long bobAppId = createApp(bobToken, "Google", "SWE", utcToday.minusDays(3));
+
+        // Invalid filter param returns 400 Bad Request
+        mockMvc.perform(get("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .param("filter", "invalid-filter"))
+                .andExpect(status().isBadRequest());
+
+        LocalDate pastDate = utcToday.minusDays(2);
+        MvcResult createdFu = mockMvc.perform(post("/api/v1/follow-ups")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new FollowUpRequest(aliceAppId, pastDate, "Initial follow-up"))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long fuId = objectMapper.readTree(createdFu.getResponse().getContentAsString()).get("id").asLong();
+
+        // Cross-user reassignment on PUT is rejected with 404
+        mockMvc.perform(put("/api/v1/follow-ups/{id}", fuId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new FollowUpRequest(bobAppId, utcToday, "Hijack attempt"))))
+                .andExpect(status().isNotFound());
+
+        // Completing twice does not create duplicate FOLLOW_UP_COMPLETED logs
+        mockMvc.perform(patch("/api/v1/follow-ups/{id}/complete", fuId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new FollowUpCompleteRequest(true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.completedAt").isNotEmpty());
+
+        mockMvc.perform(patch("/api/v1/follow-ups/{id}/complete", fuId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new FollowUpCompleteRequest(true))))
+                .andExpect(status().isOk());
+
+        long completedLogs = activityLogRepository.findAll().stream()
+                .filter(log -> log.getActionType() == ActivityActionType.FOLLOW_UP_COMPLETED)
+                .count();
+        assertThat(completedLogs).isEqualTo(1);
+
+        // Reopening restores overdue=true and clears completedAt
+        mockMvc.perform(patch("/api/v1/follow-ups/{id}/complete", fuId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new FollowUpCompleteRequest(false))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false))
+                .andExpect(jsonPath("$.completedAt").isEmpty())
+                .andExpect(jsonPath("$.overdue").value(true));
+
+        // Concurrent duplicate goal creation yields 201 and 409 (never 500)
+        GoalRequest raceGoal = new GoalRequest(GoalPeriodType.WEEKLY, 5, utcToday, utcToday.plusDays(6), "Race Goal");
+        String racePayload = objectMapper.writeValueAsString(raceGoal);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> task = () -> {
+                ready.countDown();
+                start.await();
+                return mockMvc.perform(post("/api/v1/goals")
+                                .header("Authorization", "Bearer " + aliceToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(racePayload))
+                        .andReturn()
+                        .getResponse()
+                        .getStatus();
+            };
+            Future<Integer> f1 = executor.submit(task);
+            Future<Integer> f2 = executor.submit(task);
+            ready.await();
+            start.countDown();
+            List<Integer> statuses = List.of(f1.get(), f2.get());
+            assertThat(statuses).containsExactlyInAnyOrder(201, 409);
+            assertThat(goalRepository.count()).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private String registerAndGetToken(String fullName, String email) throws Exception {

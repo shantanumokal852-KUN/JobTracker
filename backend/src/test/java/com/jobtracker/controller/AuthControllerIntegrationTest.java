@@ -21,6 +21,13 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -263,6 +270,78 @@ class AuthControllerIntegrationTest {
         mockMvc.perform(get("/api/v1/auth/me")
                         .header("Authorization", "Bearer " + accessToken4))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void shouldHandleConcurrentDuplicateRegistrationAndRevokeMultiSessionReuse() throws Exception {
+        String racePayload = objectMapper.writeValueAsString(
+                new RegisterRequest("Race User", "race-auth@example.com", "StrongPass123!")
+        );
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> task = () -> {
+                ready.countDown();
+                start.await();
+                return mockMvc.perform(post("/api/v1/auth/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(racePayload))
+                        .andReturn()
+                        .getResponse()
+                        .getStatus();
+            };
+            Future<Integer> f1 = executor.submit(task);
+            Future<Integer> f2 = executor.submit(task);
+            ready.await();
+            start.countDown();
+            List<Integer> statuses = List.of(f1.get(), f2.get());
+            assertThat(statuses).containsExactlyInAnyOrder(201, 409);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        // Create two independent active sessions (Session A & Session B)
+        LoginRequest loginReq = new LoginRequest("race-auth@example.com", "StrongPass123!");
+        MvcResult sessionA = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(loginReq)))
+                .andExpect(status().isOk())
+                .andReturn();
+        MvcResult sessionB = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(loginReq)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie refreshA1 = sessionA.getResponse().getCookie("jt_refresh");
+        Cookie xsrfA = sessionA.getResponse().getCookie("XSRF-TOKEN");
+        Cookie refreshB1 = sessionB.getResponse().getCookie("jt_refresh");
+        Cookie xsrfB = sessionB.getResponse().getCookie("XSRF-TOKEN");
+
+        // Rotate Session A once -> yields refreshA2
+        MvcResult rotatedA = mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(refreshA1, xsrfA)
+                        .header("X-XSRF-TOKEN", xsrfA.getValue()))
+                .andExpect(status().isOk())
+                .andReturn();
+        Cookie refreshA2 = rotatedA.getResponse().getCookie("jt_refresh");
+
+        // Reusing old refreshA1 triggers reuse detection and revokes ALL sessions (including refreshA2 and refreshB1)
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(refreshA1, xsrfA)
+                        .header("X-XSRF-TOKEN", xsrfA.getValue()))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(refreshA2, xsrfA)
+                        .header("X-XSRF-TOKEN", xsrfA.getValue()))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(refreshB1, xsrfB)
+                        .header("X-XSRF-TOKEN", xsrfB.getValue()))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
