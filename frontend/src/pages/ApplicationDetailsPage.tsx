@@ -42,16 +42,23 @@ export function ApplicationDetailsPage() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const initialSuccess =
-    (location.state as { successMessage?: string } | null)?.successMessage ?? null;
-
   const [application, setApplication] = useState<JobApplication | null>(null);
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(initialSuccess);
+  const [successMessage, setSuccessMessage] = useState<string | null>(
+    () => (location.state as { successMessage?: string } | null)?.successMessage ?? null
+  );
   const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  useEffect(() => {
+    const state = location.state as { successMessage?: string } | null;
+    if (state?.successMessage) {
+      setSuccessMessage(state.successMessage);
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+  }, [location.pathname, location.search, location.state, navigate]);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);

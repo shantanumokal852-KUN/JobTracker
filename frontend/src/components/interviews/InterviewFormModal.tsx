@@ -15,11 +15,13 @@ import {
   toLocalDateTimeInputValue,
 } from '../../utils/interviewLabels';
 import { Alert } from '../ui/Alert';
+import { ApplicationSelect } from '../applications/ApplicationSelect';
 
 interface InterviewFormModalProps {
   open: boolean;
   interview?: Interview | null;
   applications: JobApplication[];
+  totalApplications?: number;
   lockedApplicationId?: number;
   submitting: boolean;
   error: string | null;
@@ -36,6 +38,7 @@ export function InterviewFormModal({
   open,
   interview,
   applications,
+  totalApplications,
   lockedApplicationId,
   submitting,
   error,
@@ -176,38 +179,24 @@ export function InterviewFormModal({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor="interview-applicationId"
-              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-            >
-              Job application <span className="text-red-600">*</span>
-            </label>
-            <select
-              id="interview-applicationId"
-              value={applicationId}
-              disabled={lockedApplicationId !== undefined}
-              onChange={(e) => setApplicationId(e.target.value)}
-              className={`${INPUT_CLASS} disabled:bg-slate-100 disabled:opacity-80 dark:disabled:bg-slate-900`}
-            >
-              <option value="">Select an application</option>
-              {interview && !applications.some((app) => app.id === interview.applicationId) && (
-                <option value={interview.applicationId}>
-                  {interview.companyName} — {interview.jobTitle}
-                </option>
-              )}
-              {applications.map((app) => (
-                <option key={app.id} value={app.id}>
-                  {app.companyName} — {app.jobTitle}
-                </option>
-              ))}
-            </select>
-            {mergedErrors.applicationId && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                {mergedErrors.applicationId}
-              </p>
-            )}
-          </div>
+          <ApplicationSelect
+            id="interview-applicationId"
+            value={applicationId}
+            onChange={setApplicationId}
+            initialApplications={applications}
+            totalApplications={totalApplications}
+            lockedApplicationId={lockedApplicationId}
+            fallbackOption={
+              interview
+                ? {
+                    id: interview.applicationId,
+                    companyName: interview.companyName,
+                    jobTitle: interview.jobTitle,
+                  }
+                : null
+            }
+            error={mergedErrors.applicationId}
+          />
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

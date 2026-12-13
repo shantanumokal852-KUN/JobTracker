@@ -34,6 +34,13 @@ export const STATUS_LABELS: Record<ApplicationStatus, string> = {
   WITHDRAWN: 'Withdrawn',
 };
 
+export function formatApplicationStatusUpdatedMessage(
+  companyName: string,
+  status: ApplicationStatus
+): string {
+  return `Updated ${companyName} status to ${STATUS_LABELS[status]}.`;
+}
+
 export const JOB_TYPE_LABELS: Record<JobType, string> = {
   FULL_TIME: 'Full-time',
   PART_TIME: 'Part-time',

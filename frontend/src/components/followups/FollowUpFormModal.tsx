@@ -4,11 +4,13 @@ import type { JobApplication } from '../../types/application';
 import type { FollowUp, FollowUpRequest } from '../../types/followUp';
 import { getTodayIsoDate } from '../../utils/applicationLabels';
 import { Alert } from '../ui/Alert';
+import { ApplicationSelect } from '../applications/ApplicationSelect';
 
 interface FollowUpFormModalProps {
   open: boolean;
   followUp?: FollowUp | null;
   applications: JobApplication[];
+  totalApplications?: number;
   lockedApplicationId?: number;
   submitting: boolean;
   error: string | null;
@@ -34,6 +36,7 @@ export function FollowUpFormModal({
   open,
   followUp,
   applications,
+  totalApplications,
   lockedApplicationId,
   submitting,
   error,
@@ -137,38 +140,24 @@ export function FollowUpFormModal({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor="followup-applicationId"
-              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-            >
-              Job application <span className="text-red-600">*</span>
-            </label>
-            <select
-              id="followup-applicationId"
-              value={applicationId}
-              disabled={lockedApplicationId !== undefined}
-              onChange={(e) => setApplicationId(e.target.value)}
-              className={`${INPUT_CLASS} disabled:bg-slate-100 disabled:opacity-80 dark:disabled:bg-slate-900`}
-            >
-              <option value="">Select an application</option>
-              {followUp && !applications.some((app) => app.id === followUp.applicationId) && (
-                <option value={followUp.applicationId}>
-                  {followUp.companyName} — {followUp.jobTitle}
-                </option>
-              )}
-              {applications.map((app) => (
-                <option key={app.id} value={app.id}>
-                  {app.companyName} — {app.jobTitle}
-                </option>
-              ))}
-            </select>
-            {mergedErrors.applicationId && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                {mergedErrors.applicationId}
-              </p>
-            )}
-          </div>
+          <ApplicationSelect
+            id="followup-applicationId"
+            value={applicationId}
+            onChange={setApplicationId}
+            initialApplications={applications}
+            totalApplications={totalApplications}
+            lockedApplicationId={lockedApplicationId}
+            fallbackOption={
+              followUp
+                ? {
+                    id: followUp.applicationId,
+                    companyName: followUp.companyName,
+                    jobTitle: followUp.jobTitle,
+                  }
+                : null
+            }
+            error={mergedErrors.applicationId}
+          />
 
           <div>
             <label

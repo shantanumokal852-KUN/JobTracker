@@ -32,6 +32,7 @@ export function InterviewsPage() {
 
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [applications, setApplications] = useState<JobApplication[]>([]);
+  const [totalApplications, setTotalApplications] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -56,6 +57,7 @@ export function InterviewsPage() {
       ]);
       setInterviews(interviewList);
       setApplications(appsPage.content);
+      setTotalApplications(appsPage.totalElements);
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to load interviews.'));
     } finally {
@@ -313,6 +315,7 @@ export function InterviewsPage() {
         open={modalOpen}
         interview={editingInterview}
         applications={applications}
+        totalApplications={totalApplications}
         submitting={submitting}
         error={modalError}
         fieldErrors={modalFieldErrors}

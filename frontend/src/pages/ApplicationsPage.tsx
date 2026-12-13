@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpDown,
   Briefcase,
@@ -26,49 +26,80 @@ import type {
 import {
   APPLICATION_STATUS_OPTIONS,
   WORK_MODE_LABELS,
+  formatApplicationStatusUpdatedMessage,
   formatLocalDate,
 } from '../utils/applicationLabels';
+import {
+  buildApplicationQueryParams,
+  parseApplicationQueryParams,
+  type ApplicationListFilterState,
+} from '../utils/applicationQueryParams';
 
 const PAGE_SIZE = 10;
 
 export function ApplicationsPage() {
   const location = useLocation();
-  const initialSuccess =
-    (location.state as { successMessage?: string } | null)?.successMessage ?? null;
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [searchInput, setSearchInput] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<ApplicationStatus | ''>('');
-  const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
-  const [page, setPage] = useState(0);
+  const urlFilters = useMemo(() => parseApplicationQueryParams(searchParams), [searchParams]);
+  const [searchInput, setSearchInput] = useState(urlFilters.search);
 
   const [data, setData] = useState<PagedResponse<JobApplication> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(initialSuccess);
+  const [successMessage, setSuccessMessage] = useState<string | null>(
+    () => (location.state as { successMessage?: string } | null)?.successMessage ?? null
+  );
   const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<JobApplication | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
+    const state = location.state as { successMessage?: string } | null;
+    if (state?.successMessage) {
+      setSuccessMessage(state.successMessage);
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+  }, [location.pathname, location.search, location.state, navigate]);
+
+  useEffect(() => {
+    setSearchInput(urlFilters.search);
+  }, [urlFilters.search]);
+
+  const updateUrlFilters = useCallback(
+    (patch: Partial<ApplicationListFilterState>, replace = true) => {
+      const next: ApplicationListFilterState = {
+        ...urlFilters,
+        ...patch,
+      };
+      setSearchParams(buildApplicationQueryParams(next), { replace });
+    },
+    [setSearchParams, urlFilters]
+  );
+
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === urlFilters.search) {
+      return;
+    }
     const timer = window.setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
-      setPage(0);
+      updateUrlFilters({ search: trimmed, page: 0 }, true);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, urlFilters.search, updateUrlFilters]);
 
   const fetchApplications = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const result = await applicationService.list({
-        status: statusFilter,
-        search: debouncedSearch,
-        page,
+        status: urlFilters.status,
+        search: urlFilters.search,
+        page: urlFilters.page,
         size: PAGE_SIZE,
-        sortDir,
+        sortDir: urlFilters.sortDir,
       });
       setData(result);
     } catch (err) {
@@ -76,27 +107,23 @@ export function ApplicationsPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, debouncedSearch, page, sortDir]);
+  }, [urlFilters.status, urlFilters.search, urlFilters.page, urlFilters.sortDir]);
 
   useEffect(() => {
     void fetchApplications();
   }, [fetchApplications]);
 
   const handleStatusFilterChange = (nextStatus: ApplicationStatus | '') => {
-    setStatusFilter(nextStatus);
-    setPage(0);
+    updateUrlFilters({ status: nextStatus, page: 0 }, true);
   };
 
   const handleSortDirToggle = () => {
-    setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
-    setPage(0);
+    updateUrlFilters({ sortDir: urlFilters.sortDir === 'desc' ? 'asc' : 'desc', page: 0 }, true);
   };
 
   const handleClearFilters = () => {
     setSearchInput('');
-    setDebouncedSearch('');
-    setStatusFilter('');
-    setPage(0);
+    setSearchParams(new URLSearchParams(), { replace: true });
   };
 
   const handleInlineStatusChange = async (app: JobApplication, nextStatus: ApplicationStatus) => {
@@ -112,7 +139,7 @@ export function ApplicationsPage() {
           content: prev.content.map((item) => (item.id === app.id ? updated : item)),
         };
       });
-      setSuccessMessage(`Updated ${app.companyName} status to ${nextStatus.toLowerCase()}.`);
+      setSuccessMessage(formatApplicationStatusUpdatedMessage(app.companyName, nextStatus));
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to update application status.'));
     } finally {
@@ -130,8 +157,8 @@ export function ApplicationsPage() {
       setDeleteTarget(null);
       setSuccessMessage(`Deleted application for ${removedCompany}.`);
 
-      if (data && data.content.length === 1 && page > 0) {
-        setPage((p) => p - 1);
+      if (data && data.content.length === 1 && urlFilters.page > 0) {
+        updateUrlFilters({ page: urlFilters.page - 1 }, true);
       } else {
         await fetchApplications();
       }
@@ -142,11 +169,12 @@ export function ApplicationsPage() {
     }
   };
 
-  const hasFilters = Boolean(debouncedSearch || statusFilter);
+  const hasFilters = Boolean(urlFilters.search || urlFilters.status);
   const applications = data?.content ?? [];
   const totalElements = data?.totalElements ?? 0;
-  const startItem = totalElements === 0 ? 0 : page * PAGE_SIZE + 1;
-  const endItem = totalElements === 0 ? 0 : Math.min((page + 1) * PAGE_SIZE, totalElements);
+  const startItem = totalElements === 0 ? 0 : urlFilters.page * PAGE_SIZE + 1;
+  const endItem =
+    totalElements === 0 ? 0 : Math.min((urlFilters.page + 1) * PAGE_SIZE, totalElements);
 
   return (
     <div>
@@ -205,7 +233,7 @@ export function ApplicationsPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <select
-            value={statusFilter}
+            value={urlFilters.status}
             onChange={(e) => handleStatusFilterChange(e.target.value as ApplicationStatus | '')}
             aria-label="Filter by status"
             className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -224,7 +252,7 @@ export function ApplicationsPage() {
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <ArrowUpDown className="h-4 w-4 text-slate-500" />
-            <span>Date: {sortDir === 'desc' ? 'Newest first' : 'Oldest first'}</span>
+            <span>Date: {urlFilters.sortDir === 'desc' ? 'Newest first' : 'Oldest first'}</span>
           </button>
         </div>
       </div>
@@ -451,7 +479,9 @@ export function ApplicationsPage() {
                 <button
                   type="button"
                   disabled={data.first}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  onClick={() =>
+                    updateUrlFilters({ page: Math.max(0, urlFilters.page - 1) }, false)
+                  }
                   className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   Previous
@@ -462,7 +492,7 @@ export function ApplicationsPage() {
                 <button
                   type="button"
                   disabled={data.last}
-                  onClick={() => setPage((p) => p + 1)}
+                  onClick={() => updateUrlFilters({ page: urlFilters.page + 1 }, false)}
                   className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   Next

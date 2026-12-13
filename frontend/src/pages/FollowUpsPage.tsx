@@ -38,6 +38,7 @@ export function FollowUpsPage() {
 
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [applications, setApplications] = useState<JobApplication[]>([]);
+  const [totalApplications, setTotalApplications] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -62,6 +63,7 @@ export function FollowUpsPage() {
       ]);
       setFollowUps(followUpList);
       setApplications(appsPage.content);
+      setTotalApplications(appsPage.totalElements);
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to load follow-ups.'));
     } finally {
@@ -438,6 +440,7 @@ export function FollowUpsPage() {
         open={modalOpen}
         followUp={editingFollowUp}
         applications={applications}
+        totalApplications={totalApplications}
         submitting={submitting}
         error={modalError}
         fieldErrors={modalFieldErrors}
