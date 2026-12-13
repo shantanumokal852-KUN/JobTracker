@@ -7,6 +7,7 @@ import com.jobtracker.dto.auth.RegisterRequest;
 import com.jobtracker.dto.followup.FollowUpCompleteRequest;
 import com.jobtracker.dto.followup.FollowUpRequest;
 import com.jobtracker.dto.goal.GoalRequest;
+import com.jobtracker.entity.enums.ActivityActionType;
 import com.jobtracker.entity.enums.ApplicationStatus;
 import com.jobtracker.entity.enums.GoalPeriodType;
 import com.jobtracker.repository.ActivityLogRepository;
@@ -28,6 +29,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -138,6 +140,33 @@ class GoalFollowUpControllerIntegrationTest {
 
         long goalId = objectMapper.readTree(createResult.getResponse().getContentAsString()).get("id").asLong();
 
+        // Invalid goal period lengths return 400 Bad Request
+        mockMvc.perform(post("/api/v1/goals")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new GoalRequest(
+                                GoalPeriodType.WEEKLY,
+                                5,
+                                today.plusDays(10),
+                                today.plusDays(17),
+                                "8-day weekly"
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Weekly goal period must be between 1 and 7 days"));
+
+        mockMvc.perform(post("/api/v1/goals")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new GoalRequest(
+                                GoalPeriodType.MONTHLY,
+                                15,
+                                today.plusDays(20),
+                                today.plusDays(55),
+                                "36-day monthly"
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Monthly goal period must be between 1 and 31 days"));
+
         // Duplicate period + startDate returns 409 Conflict
         mockMvc.perform(post("/api/v1/goals")
                         .header("Authorization", "Bearer " + aliceToken)
@@ -227,6 +256,31 @@ class GoalFollowUpControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(overdueId));
+
+        // Edit follow-up creates FOLLOW_UP_UPDATED log once; identical repeat edit creates no duplicate
+        long beforeEditLogs = activityLogRepository.findAll().stream()
+                .filter(entry -> entry.getActionType() == ActivityActionType.FOLLOW_UP_UPDATED)
+                .count();
+        assertThat(beforeEditLogs).isZero();
+
+        FollowUpRequest editFollowUp = new FollowUpRequest(appId, futureDate.plusDays(1), "Updated check-in note");
+        mockMvc.perform(put("/api/v1/follow-ups/{id}", overdueId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(editFollowUp)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notes").value("Updated check-in note"));
+
+        mockMvc.perform(put("/api/v1/follow-ups/{id}", overdueId)
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(editFollowUp)))
+                .andExpect(status().isOk());
+
+        long afterEditLogs = activityLogRepository.findAll().stream()
+                .filter(entry -> entry.getActionType() == ActivityActionType.FOLLOW_UP_UPDATED)
+                .count();
+        assertThat(afterEditLogs).isEqualTo(1);
 
         // Mark overdue follow-up completed -> overdue filter becomes 0, completed filter becomes 1
         mockMvc.perform(patch("/api/v1/follow-ups/{id}/complete", overdueId)

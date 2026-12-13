@@ -196,4 +196,23 @@ class GoalServiceUnitTest {
                 .countDailyByUserIdAndDateBetween(1L, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
         verify(applicationRepository, never()).countByUserIdAndApplicationDateBetween(any(), any(), any());
     }
+
+    @Test
+    void createGoalShouldEnforcePeriodLengthLimitsForWeeklyAndMonthlyGoals() {
+        User user = new User();
+        user.setId(1L);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+
+        LocalDate start = LocalDate.of(2026, 12, 1);
+
+        GoalRequest tooLongWeekly = new GoalRequest(GoalPeriodType.WEEKLY, 5, start, start.plusDays(7), null);
+        assertThatThrownBy(() -> service.createGoal(1L, tooLongWeekly))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Weekly goal period must be between 1 and 7 days");
+
+        GoalRequest tooLongMonthly = new GoalRequest(GoalPeriodType.MONTHLY, 20, start, start.plusDays(31), null);
+        assertThatThrownBy(() -> service.createGoal(1L, tooLongMonthly))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Monthly goal period must be between 1 and 31 days");
+    }
 }

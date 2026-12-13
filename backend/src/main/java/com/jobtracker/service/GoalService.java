@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.NavigableMap;
 import java.util.TreeMap;
@@ -182,6 +183,14 @@ public class GoalService {
 
         if (endDate.isBefore(startDate)) {
             throw new BadRequestException("End date must not be before start date");
+        }
+
+        long inclusiveDays = ChronoUnit.DAYS.between(startDate, endDate) + 1;
+        if (periodType == GoalPeriodType.WEEKLY && inclusiveDays > 7) {
+            throw new BadRequestException("Weekly goal period must be between 1 and 7 days");
+        }
+        if (periodType == GoalPeriodType.MONTHLY && inclusiveDays > 31) {
+            throw new BadRequestException("Monthly goal period must be between 1 and 31 days");
         }
         return endDate;
     }

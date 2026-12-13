@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 @Service
 public class FollowUpService {
@@ -118,17 +119,37 @@ public class FollowUpService {
     public FollowUpResponse updateFollowUp(Long userId, Long followUpId, FollowUpRequest request) {
         FollowUp existing = findOwnedFollowUp(userId, followUpId);
         JobApplication targetApplication = existing.getApplication();
+        boolean applicationChanged = !targetApplication.getId().equals(request.applicationId());
 
-        if (!targetApplication.getId().equals(request.applicationId())) {
+        if (applicationChanged) {
             targetApplication = jobApplicationService.findOwnedApplication(userId, request.applicationId());
             existing.setApplication(targetApplication);
         }
 
+        String normalizedNotes = followUpMapper.trimToNull(request.notes());
+        boolean changed = applicationChanged
+                || !existing.getFollowUpDate().equals(request.followUpDate())
+                || !Objects.equals(existing.getNotes(), normalizedNotes);
+
+        LocalDate today = LocalDate.now(clock);
+        if (!changed) {
+            return followUpMapper.toResponse(existing, today);
+        }
+
         existing.setFollowUpDate(request.followUpDate());
-        existing.setNotes(followUpMapper.trimToNull(request.notes()));
+        existing.setNotes(normalizedNotes);
 
         FollowUp saved = followUpRepository.save(existing);
-        return followUpMapper.toResponse(saved, LocalDate.now(clock));
+        activityLogService.record(
+                saved.getUser(),
+                targetApplication,
+                ActivityActionType.FOLLOW_UP_UPDATED,
+                "FOLLOW_UP",
+                saved.getId(),
+                "Updated follow-up for " + targetApplication.getCompanyName() + " ("
+                        + targetApplication.getJobTitle() + ") to " + saved.getFollowUpDate()
+        );
+        return followUpMapper.toResponse(saved, today);
     }
 
     @Transactional

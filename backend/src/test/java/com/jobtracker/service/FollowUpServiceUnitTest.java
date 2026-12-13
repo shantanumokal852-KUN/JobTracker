@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -178,5 +179,58 @@ class FollowUpServiceUnitTest {
         assertThat(completedResults.get(0).completed()).isTrue();
 
         verify(followUpRepository, never()).findAllByUserId(1L);
+    }
+
+    @Test
+    void updateFollowUpShouldLogActivityOnlyWhenValuesChange() {
+        User user = new User();
+        user.setId(1L);
+        JobApplication app = new JobApplication();
+        app.setId(10L);
+        app.setUser(user);
+        app.setCompanyName("Stripe");
+        app.setJobTitle("SWE Intern");
+
+        LocalDate initialDate = LocalDate.of(2026, 12, 20);
+        FollowUp existing = new FollowUp();
+        existing.setId(55L);
+        existing.setUser(user);
+        existing.setApplication(app);
+        existing.setFollowUpDate(initialDate);
+        existing.setNotes("Initial note");
+        existing.setCompleted(false);
+
+        when(followUpRepository.findByIdAndUserId(55L, 1L)).thenReturn(Optional.of(existing));
+        when(followUpRepository.save(any(FollowUp.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // Unchanged payload must not trigger duplicate activity log or redundant save
+        FollowUpResponse unchanged = service.updateFollowUp(
+                1L,
+                55L,
+                new FollowUpRequest(10L, initialDate, "  Initial note ")
+        );
+        assertThat(unchanged.notes()).isEqualTo("Initial note");
+        verify(followUpRepository, never()).save(any(FollowUp.class));
+        verify(activityLogService, never()).record(any(), any(), any(), any(), any(), any());
+
+        // Real edit records FOLLOW_UP_UPDATED once
+        LocalDate nextDate = LocalDate.of(2026, 12, 22);
+        FollowUpResponse updated = service.updateFollowUp(
+                1L,
+                55L,
+                new FollowUpRequest(10L, nextDate, "Updated note")
+        );
+        assertThat(updated.followUpDate()).isEqualTo(nextDate);
+        assertThat(updated.notes()).isEqualTo("Updated note");
+
+        verify(followUpRepository, times(1)).save(existing);
+        verify(activityLogService, times(1)).record(
+                eq(user),
+                eq(app),
+                eq(ActivityActionType.FOLLOW_UP_UPDATED),
+                eq("FOLLOW_UP"),
+                eq(55L),
+                eq("Updated follow-up for Stripe (SWE Intern) to " + nextDate)
+        );
     }
 }

@@ -72,21 +72,42 @@ class RepositorySchemaIntegrationTest {
         assertThat(user.getCreatedAt()).isNotNull();
         assertThat(user.getUpdatedAt()).isNotNull();
 
-        RefreshToken token = new RefreshToken();
-        token.setUser(user);
-        token.setToken(TokenHashUtil.sha256Hex("sample-refresh-token-123"));
-        token.setExpiresAt(Instant.now().plus(7, ChronoUnit.DAYS));
-        token = refreshTokenRepository.save(token);
+        Instant now = Instant.now();
+        RefreshToken activeToken = new RefreshToken();
+        activeToken.setUser(user);
+        activeToken.setToken(TokenHashUtil.sha256Hex("sample-refresh-token-123"));
+        activeToken.setExpiresAt(now.plus(7, ChronoUnit.DAYS));
+        refreshTokenRepository.save(activeToken);
         assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex("sample-refresh-token-123"))).isPresent();
+
+        RefreshToken recentRevoked = new RefreshToken();
+        recentRevoked.setUser(user);
+        recentRevoked.setToken(TokenHashUtil.sha256Hex("recent-revoked-token"));
+        recentRevoked.setExpiresAt(now.plus(6, ChronoUnit.DAYS));
+        recentRevoked.setRevoked(true);
+        recentRevoked.setCreatedAt(now.minus(1, ChronoUnit.HOURS));
+        refreshTokenRepository.save(recentRevoked);
+
+        RefreshToken staleRevoked = new RefreshToken();
+        staleRevoked.setUser(user);
+        staleRevoked.setToken(TokenHashUtil.sha256Hex("stale-revoked-token"));
+        staleRevoked.setExpiresAt(now.plus(6, ChronoUnit.DAYS));
+        staleRevoked.setRevoked(true);
+        staleRevoked.setCreatedAt(now.minus(8, ChronoUnit.DAYS));
+        refreshTokenRepository.save(staleRevoked);
 
         RefreshToken expiredToken = new RefreshToken();
         expiredToken.setUser(user);
         expiredToken.setToken(TokenHashUtil.sha256Hex("expired-refresh-token"));
-        expiredToken.setExpiresAt(Instant.now().minus(1, ChronoUnit.DAYS));
+        expiredToken.setExpiresAt(now.minus(1, ChronoUnit.DAYS));
         refreshTokenRepository.save(expiredToken);
-        int deleted = refreshTokenRepository.deleteExpiredBefore(Instant.now());
-        assertThat(deleted).isEqualTo(1);
+
+        int deleted = refreshTokenRepository.deleteExpiredOrStaleRevokedTokens(now, now.minus(7, ChronoUnit.DAYS));
+        assertThat(deleted).isEqualTo(2);
         assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex("sample-refresh-token-123"))).isPresent();
+        assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex("recent-revoked-token"))).isPresent();
+        assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex("stale-revoked-token"))).isEmpty();
+        assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex("expired-refresh-token"))).isEmpty();
 
         LocalDate utcToday = LocalDate.now(ZoneOffset.UTC);
 
