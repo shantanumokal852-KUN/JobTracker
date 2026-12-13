@@ -16,6 +16,7 @@ public class CustomUserDetails implements UserDetails {
     private final String passwordHash;
     private final String role;
     private final boolean enabled;
+    private final long tokenVersion;
     private final Collection<? extends GrantedAuthority> authorities;
 
     public CustomUserDetails(User user) {
@@ -25,6 +26,7 @@ public class CustomUserDetails implements UserDetails {
         this.passwordHash = user.getPasswordHash();
         this.role = user.getRole().name();
         this.enabled = user.isEnabled();
+        this.tokenVersion = user.getTokenVersion();
         this.authorities = List.of(new SimpleGrantedAuthority("ROLE_" + this.role));
     }
 
@@ -42,6 +44,10 @@ public class CustomUserDetails implements UserDetails {
 
     public String getRole() {
         return role;
+    }
+
+    public long getTokenVersion() {
+        return tokenVersion;
     }
 
     @Override

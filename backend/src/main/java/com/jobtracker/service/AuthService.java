@@ -1,9 +1,8 @@
 package com.jobtracker.service;
 
 import com.jobtracker.dto.auth.AuthResponse;
+import com.jobtracker.dto.auth.AuthSessionResult;
 import com.jobtracker.dto.auth.LoginRequest;
-import com.jobtracker.dto.auth.LogoutRequest;
-import com.jobtracker.dto.auth.RefreshTokenRequest;
 import com.jobtracker.dto.auth.RegisterRequest;
 import com.jobtracker.dto.auth.UserResponse;
 import com.jobtracker.entity.RefreshToken;
@@ -29,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Optional;
 
 @Service
 public class AuthService {
@@ -60,7 +60,7 @@ public class AuthService {
     }
 
     @Transactional
-    public AuthResponse register(RegisterRequest request) {
+    public AuthSessionResult register(RegisterRequest request) {
         String normalizedEmail = normalizeEmail(request.email());
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ConflictException("An account with this email already exists");
@@ -78,7 +78,7 @@ public class AuthService {
     }
 
     @Transactional
-    public AuthResponse login(LoginRequest request) {
+    public AuthSessionResult login(LoginRequest request) {
         String normalizedEmail = normalizeEmail(request.email());
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(normalizedEmail, request.password())
@@ -92,8 +92,12 @@ public class AuthService {
     }
 
     @Transactional(noRollbackFor = {UnauthorizedException.class, DisabledException.class})
-    public AuthResponse refresh(RefreshTokenRequest request) {
-        String tokenHash = TokenHashUtil.sha256Hex(request.refreshToken().trim());
+    public AuthSessionResult refresh(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            throw new UnauthorizedException("Refresh token is missing");
+        }
+
+        String tokenHash = TokenHashUtil.sha256Hex(rawRefreshToken.trim());
         RefreshToken storedToken = refreshTokenRepository.findByToken(tokenHash)
                 .orElseThrow(() -> new UnauthorizedException("Invalid refresh token"));
 
@@ -122,20 +126,28 @@ public class AuthService {
     }
 
     @Transactional
-    public void logout(LogoutRequest request, Long currentUserIdOrNull) {
-        if (request != null && request.refreshToken() != null && !request.refreshToken().isBlank()) {
-            String tokenHash = TokenHashUtil.sha256Hex(request.refreshToken().trim());
-            refreshTokenRepository.findByToken(tokenHash).ifPresent(token -> {
+    public void logout(String rawRefreshToken, Long currentUserIdOrNull) {
+        Long resolvedUserId = currentUserIdOrNull;
+
+        if (rawRefreshToken != null && !rawRefreshToken.isBlank()) {
+            String tokenHash = TokenHashUtil.sha256Hex(rawRefreshToken.trim());
+            Optional<RefreshToken> stored = refreshTokenRepository.findByToken(tokenHash);
+            if (stored.isPresent()) {
+                RefreshToken token = stored.get();
                 if (!token.isRevoked()) {
                     token.setRevoked(true);
                     refreshTokenRepository.save(token);
                 }
-            });
-            return;
+                if (resolvedUserId == null && token.getUser() != null) {
+                    resolvedUserId = token.getUser().getId();
+                }
+            }
+        } else if (resolvedUserId != null) {
+            refreshTokenRepository.revokeAllActiveTokensByUserId(resolvedUserId);
         }
 
-        if (currentUserIdOrNull != null) {
-            refreshTokenRepository.revokeAllActiveTokensByUserId(currentUserIdOrNull);
+        if (resolvedUserId != null) {
+            userRepository.incrementTokenVersionByUserId(resolvedUserId);
         }
     }
 
@@ -146,7 +158,7 @@ public class AuthService {
         return userMapper.toResponse(user);
     }
 
-    private AuthResponse issueTokens(User user) {
+    private AuthSessionResult issueTokens(User user) {
         CustomUserDetails userDetails = new CustomUserDetails(user);
         String accessToken = jwtService.generateAccessToken(userDetails);
 
@@ -158,13 +170,13 @@ public class AuthService {
         refreshToken.setRevoked(false);
         refreshTokenRepository.save(refreshToken);
 
-        return new AuthResponse(
+        AuthResponse response = new AuthResponse(
                 accessToken,
-                rawRefreshToken,
                 "Bearer",
                 jwtService.getAccessExpirationSeconds(),
                 userMapper.toResponse(user)
         );
+        return new AuthSessionResult(response, rawRefreshToken);
     }
 
     private String normalizeEmail(String email) {

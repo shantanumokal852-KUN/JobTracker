@@ -12,6 +12,9 @@ spring:
 app:
   jwt:
     secret: ${JWT_SECRET}
+  auth:
+    cookie:
+      secure: ${JWT_COOKIE_SECURE:true}
   rate-limit:
     trust-forwarded-headers: ${RATE_LIMIT_TRUST_FORWARDED_HEADERS:true}
 

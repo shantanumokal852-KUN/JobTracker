@@ -30,4 +30,32 @@ class JwtServiceUnitTest {
         assertThat(jwtService.extractUsername(token)).isEqualTo("dev@example.com");
         assertThat(jwtService.isTokenValid(token, details)).isTrue();
     }
+
+    @Test
+    void shouldRejectTokenWhenUserTokenVersionDoesNotMatch() {
+        JwtProperties props = new JwtProperties(
+                "dGVzdC1zZWNyZXQta2V5LWZvci1qdW5pdC10ZXN0cy1tdXN0LWJlLTI1Ni1iaXRzLWxvbmc=",
+                900_000L,
+                604_800_000L
+        );
+        JwtService jwtService = new JwtService(props);
+
+        User user = new User();
+        user.setId(2L);
+        user.setEmail("versioned@example.com");
+        user.setPasswordHash("hash");
+        user.setRole(Role.USER);
+        user.setEnabled(true);
+        user.setTokenVersion(0L);
+
+        String oldToken = jwtService.generateAccessToken(new CustomUserDetails(user));
+        assertThat(jwtService.isTokenValid(oldToken, new CustomUserDetails(user))).isTrue();
+
+        user.setTokenVersion(1L);
+        CustomUserDetails updatedDetails = new CustomUserDetails(user);
+        assertThat(jwtService.isTokenValid(oldToken, updatedDetails)).isFalse();
+
+        String newToken = jwtService.generateAccessToken(updatedDetails);
+        assertThat(jwtService.isTokenValid(newToken, updatedDetails)).isTrue();
+    }
 }

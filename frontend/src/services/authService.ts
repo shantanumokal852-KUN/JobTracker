@@ -1,4 +1,4 @@
-import { api } from './api';
+import { api, ensureCsrfCookie } from './api';
 import type { AuthResponse, LoginPayload, RegisterPayload, User } from '../types/auth';
 
 export const authService = {
@@ -12,8 +12,9 @@ export const authService = {
     return data;
   },
 
-  async logout(refreshToken: string | null): Promise<void> {
-    await api.post('/auth/logout', refreshToken ? { refreshToken } : {});
+  async logout(): Promise<void> {
+    await ensureCsrfCookie();
+    await api.post('/auth/logout', {});
   },
 
   async getMe(): Promise<User> {

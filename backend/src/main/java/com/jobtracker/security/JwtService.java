@@ -31,6 +31,7 @@ public class JwtService {
                 .subject(userDetails.getUsername())
                 .claim("uid", userDetails.getId())
                 .claim("role", userDetails.getRole())
+                .claim("ver", userDetails.getTokenVersion())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
                 .signWith(signingKey)
@@ -46,10 +47,13 @@ public class JwtService {
             Claims claims = parseClaims(token);
             String subject = claims.getSubject();
             Date expiration = claims.getExpiration();
+            Number tokenVersion = claims.get("ver", Number.class);
             return subject != null
                     && subject.equalsIgnoreCase(userDetails.getUsername())
                     && expiration != null
-                    && expiration.after(new Date());
+                    && expiration.after(new Date())
+                    && tokenVersion != null
+                    && tokenVersion.longValue() == userDetails.getTokenVersion();
         } catch (JwtException | IllegalArgumentException ex) {
             return false;
         }

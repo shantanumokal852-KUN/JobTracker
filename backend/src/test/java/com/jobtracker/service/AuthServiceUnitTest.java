@@ -1,7 +1,6 @@
 package com.jobtracker.service;
 
-import com.jobtracker.dto.auth.AuthResponse;
-import com.jobtracker.dto.auth.RefreshTokenRequest;
+import com.jobtracker.dto.auth.AuthSessionResult;
 import com.jobtracker.dto.auth.RegisterRequest;
 import com.jobtracker.entity.RefreshToken;
 import com.jobtracker.entity.User;
@@ -78,14 +77,14 @@ class AuthServiceUnitTest {
         });
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        AuthResponse response = authService.register(request);
+        AuthSessionResult result = authService.register(request);
 
-        assertThat(response.accessToken()).isNotBlank();
-        assertThat(response.refreshToken()).isNotBlank();
-        assertThat(response.user().id()).isEqualTo(42L);
-        assertThat(response.user().email()).isEqualTo("jane@example.com");
-        assertThat(response.user().fullName()).isEqualTo("Jane Doe");
-        assertThat(response.user().role()).isEqualTo(Role.USER.name());
+        assertThat(result.response().accessToken()).isNotBlank();
+        assertThat(result.refreshToken()).isNotBlank();
+        assertThat(result.response().user().id()).isEqualTo(42L);
+        assertThat(result.response().user().email()).isEqualTo("jane@example.com");
+        assertThat(result.response().user().fullName()).isEqualTo("Jane Doe");
+        assertThat(result.response().user().role()).isEqualTo(Role.USER.name());
         verify(refreshTokenRepository).save(any(RefreshToken.class));
     }
 
@@ -120,13 +119,13 @@ class AuthServiceUnitTest {
         when(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex(rawToken))).thenReturn(Optional.of(stored));
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        AuthResponse response = authService.refresh(new RefreshTokenRequest(rawToken));
+        AuthSessionResult result = authService.refresh(rawToken);
 
         assertThat(stored.isRevoked()).isTrue();
-        assertThat(response.accessToken()).isNotBlank();
-        assertThat(response.refreshToken()).isNotBlank();
-        assertThat(response.refreshToken()).isNotEqualTo(rawToken);
-        assertThat(response.user().email()).isEqualTo("enabled@example.com");
+        assertThat(result.response().accessToken()).isNotBlank();
+        assertThat(result.refreshToken()).isNotBlank();
+        assertThat(result.refreshToken()).isNotEqualTo(rawToken);
+        assertThat(result.response().user().email()).isEqualTo("enabled@example.com");
     }
 
     @Test
@@ -149,11 +148,45 @@ class AuthServiceUnitTest {
 
         when(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex(rawToken))).thenReturn(Optional.of(stored));
 
-        assertThatThrownBy(() -> authService.refresh(new RefreshTokenRequest(rawToken)))
+        assertThatThrownBy(() -> authService.refresh(rawToken))
                 .isInstanceOf(DisabledException.class)
                 .hasMessageContaining("disabled");
 
         verify(refreshTokenRepository).revokeAllActiveTokensByUserId(9L);
         verify(refreshTokenRepository, never()).save(any(RefreshToken.class));
+    }
+
+    @Test
+    void logoutWithCookieShouldRevokeRefreshTokenAndIncrementTokenVersion() {
+        User user = new User();
+        user.setId(12L);
+        user.setEmail("cookie@example.com");
+        user.setPasswordHash("hash");
+        user.setRole(Role.USER);
+        user.setEnabled(true);
+
+        String rawToken = "cookie-refresh-token";
+        RefreshToken stored = new RefreshToken();
+        stored.setId(201L);
+        stored.setUser(user);
+        stored.setToken(TokenHashUtil.sha256Hex(rawToken));
+        stored.setExpiresAt(Instant.now().plus(1, ChronoUnit.DAYS));
+        stored.setRevoked(false);
+
+        when(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex(rawToken))).thenReturn(Optional.of(stored));
+
+        authService.logout(rawToken, null);
+
+        assertThat(stored.isRevoked()).isTrue();
+        verify(refreshTokenRepository).save(stored);
+        verify(userRepository).incrementTokenVersionByUserId(12L);
+    }
+
+    @Test
+    void logoutWithAuthenticatedUserOnlyShouldRevokeActiveTokensAndIncrementTokenVersion() {
+        authService.logout(null, 15L);
+
+        verify(refreshTokenRepository).revokeAllActiveTokensByUserId(15L);
+        verify(userRepository).incrementTokenVersionByUserId(15L);
     }
 }

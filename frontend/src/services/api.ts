@@ -1,21 +1,39 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import type { ApiErrorResponse, AuthResponse } from '../types/auth';
 
-const ACCESS_TOKEN_KEY = 'jobtracker_access_token';
-const REFRESH_TOKEN_KEY = 'jobtracker_refresh_token';
+const LEGACY_ACCESS_TOKEN_KEY = 'jobtracker_access_token';
+const LEGACY_REFRESH_TOKEN_KEY = 'jobtracker_refresh_token';
+const SESSION_HINT_KEY = 'jobtracker_has_session';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
+// Access token lives strictly in JS memory; the refresh token stays in an HttpOnly cookie.
+let inMemoryAccessToken: string | null = null;
+
+function clearLegacyTokenStorage(): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
+  localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
+}
+
+clearLegacyTokenStorage();
+
 export const tokenStorage = {
-  getAccessToken: (): string | null => localStorage.getItem(ACCESS_TOKEN_KEY),
-  getRefreshToken: (): string | null => localStorage.getItem(REFRESH_TOKEN_KEY),
-  setTokens: (accessToken: string, refreshToken: string): void => {
-    localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-    localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  getAccessToken: (): string | null => inMemoryAccessToken,
+  hasSessionHint: (): boolean =>
+    typeof localStorage !== 'undefined' && localStorage.getItem(SESSION_HINT_KEY) === '1',
+  setAccessToken: (accessToken: string): void => {
+    inMemoryAccessToken = accessToken;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SESSION_HINT_KEY, '1');
+    }
   },
   clear: (): void => {
-    localStorage.removeItem(ACCESS_TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    inMemoryAccessToken = null;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(SESSION_HINT_KEY);
+    }
+    clearLegacyTokenStorage();
   },
 };
 
@@ -26,13 +44,34 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   unauthorizedHandler = handler;
 }
 
-export const api = axios.create({
+const AXIOS_DEFAULTS = {
   baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },
+  withCredentials: true,
+  withXSRFToken: true,
+  xsrfCookieName: 'XSRF-TOKEN',
+  xsrfHeaderName: 'X-XSRF-TOKEN',
   timeout: 15000,
-});
+};
+
+export const api = axios.create(AXIOS_DEFAULTS);
+
+const refreshClient = axios.create(AXIOS_DEFAULTS);
+
+function hasCsrfCookie(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    document.cookie.split('; ').some((entry) => entry.startsWith('XSRF-TOKEN='))
+  );
+}
+
+export async function ensureCsrfCookie(): Promise<void> {
+  if (!hasCsrfCookie()) {
+    await refreshClient.get('/auth/csrf');
+  }
+}
 
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = tokenStorage.getAccessToken();
@@ -46,26 +85,17 @@ interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
-// Single-flight lock ensures concurrent 401 responses trigger only one refresh call.
+// Single-flight lock ensures concurrent 401 responses or bootstrap calls trigger only one refresh.
 let activeRefreshPromise: Promise<string | null> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
-  const refreshToken = tokenStorage.getRefreshToken();
-  if (!refreshToken) {
-    return null;
-  }
-
+export async function refreshAccessToken(): Promise<string | null> {
   if (!activeRefreshPromise) {
-    activeRefreshPromise = axios
-      .post<AuthResponse>(
-        `${API_BASE_URL}/auth/refresh`,
-        { refreshToken },
-        { headers: { 'Content-Type': 'application/json' }, timeout: 15000 }
-      )
-      .then((res) => {
-        tokenStorage.setTokens(res.data.accessToken, res.data.refreshToken);
-        return res.data.accessToken;
-      })
+    activeRefreshPromise = (async () => {
+      await ensureCsrfCookie();
+      const res = await refreshClient.post<AuthResponse>('/auth/refresh', {});
+      tokenStorage.setAccessToken(res.data.accessToken);
+      return res.data.accessToken;
+    })()
       .catch(() => {
         tokenStorage.clear();
         return null;
@@ -78,7 +108,7 @@ async function refreshAccessToken(): Promise<string | null> {
   return activeRefreshPromise;
 }
 
-const AUTH_SKIP_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout'];
+const AUTH_SKIP_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout', '/auth/csrf'];
 
 api.interceptors.response.use(
   (response) => response,

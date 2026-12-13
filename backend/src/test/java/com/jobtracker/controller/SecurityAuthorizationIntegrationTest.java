@@ -3,7 +3,6 @@ package com.jobtracker.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobtracker.dto.auth.LoginRequest;
-import com.jobtracker.dto.auth.RefreshTokenRequest;
 import com.jobtracker.dto.auth.RegisterRequest;
 import com.jobtracker.entity.RefreshToken;
 import com.jobtracker.entity.User;
@@ -13,6 +12,7 @@ import com.jobtracker.util.TokenHashUtil;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -103,7 +103,11 @@ class SecurityAuthorizationIntegrationTest {
 
         JsonNode regJson = objectMapper.readTree(regResult.getResponse().getContentAsString());
         String accessToken = regJson.get("accessToken").asText();
-        String refreshToken = regJson.get("refreshToken").asText();
+        Cookie refreshCookie = regResult.getResponse().getCookie("jt_refresh");
+        Cookie xsrfCookie = regResult.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(refreshCookie).isNotNull();
+        assertThat(xsrfCookie).isNotNull();
+        String refreshToken = refreshCookie.getValue();
 
         User user = userRepository.findByEmailIgnoreCase("disabled@example.com").orElseThrow();
         user.setEnabled(false);
@@ -118,14 +122,18 @@ class SecurityAuthorizationIntegrationTest {
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isUnauthorized());
 
-        mockMvc.perform(post("/api/v1/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken))))
+        MvcResult disabledRefresh = mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(refreshCookie, xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.status").value(403))
                 .andExpect(jsonPath("$.message").value("User account is disabled"))
                 .andExpect(jsonPath("$.accessToken").doesNotExist())
-                .andExpect(jsonPath("$.refreshToken").doesNotExist());
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andReturn();
+
+        assertThat(disabledRefresh.getResponse().getCookie("jt_refresh")).isNotNull();
+        assertThat(disabledRefresh.getResponse().getCookie("jt_refresh").getMaxAge()).isZero();
 
         assertThat(refreshTokenRepository.findByToken(TokenHashUtil.sha256Hex(refreshToken)))
                 .isPresent()
@@ -144,16 +152,23 @@ class SecurityAuthorizationIntegrationTest {
 
         JsonNode json = objectMapper.readTree(regResult.getResponse().getContentAsString());
         String accessToken = json.get("accessToken").asText();
-        String refreshToken = json.get("refreshToken").asText();
+        Cookie refreshCookie = regResult.getResponse().getCookie("jt_refresh");
+        Cookie xsrfCookie = regResult.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(refreshCookie).isNotNull();
+        assertThat(xsrfCookie).isNotNull();
 
-        // Logout with Bearer access token and no body revokes all active refresh tokens for this user
+        // Logout with Bearer access token and no cookies revokes all active refresh tokens and invalidates access token
         mockMvc.perform(post("/api/v1/auth/logout")
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(get("/api/v1/applications")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isUnauthorized());
+
         mockMvc.perform(post("/api/v1/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken))))
+                        .cookie(refreshCookie, xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
                 .andExpect(status().isUnauthorized());
 
         // Store an expired refresh token directly and verify refresh rejects it and marks it revoked
@@ -167,8 +182,8 @@ class SecurityAuthorizationIntegrationTest {
         RefreshToken savedExpired = refreshTokenRepository.save(expired);
 
         mockMvc.perform(post("/api/v1/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(expiredRawToken))))
+                        .cookie(new Cookie("jt_refresh", expiredRawToken), xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
                 .andExpect(status().isUnauthorized());
 
         RefreshToken reloaded = refreshTokenRepository.findById(savedExpired.getId()).orElseThrow();

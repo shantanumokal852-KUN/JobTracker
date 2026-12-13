@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { setUnauthorizedHandler, tokenStorage } from '../services/api';
+import { refreshAccessToken, setUnauthorizedHandler, tokenStorage } from '../services/api';
 import { authService } from '../services/authService';
 import type { LoginPayload, RegisterPayload, User } from '../types/auth';
 
@@ -25,12 +25,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshUser = useCallback(async () => {
-    const token = tokenStorage.getAccessToken();
-    if (!token) {
+    if (!tokenStorage.getAccessToken() && !tokenStorage.hasSessionHint()) {
       setUser(null);
       return;
     }
     try {
+      if (!tokenStorage.getAccessToken()) {
+        const refreshed = await refreshAccessToken();
+        if (!refreshed) {
+          clearSession();
+          return;
+        }
+      }
       const me = await authService.getMe();
       setUser(me);
     } catch {
@@ -46,15 +52,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     async function bootstrap() {
-      if (tokenStorage.getAccessToken()) {
-        try {
+      try {
+        if (tokenStorage.getAccessToken() || tokenStorage.hasSessionHint()) {
+          if (!tokenStorage.getAccessToken()) {
+            const refreshed = await refreshAccessToken();
+            if (!refreshed) {
+              if (active) clearSession();
+              return;
+            }
+          }
           const me = await authService.getMe();
           if (active) setUser(me);
-        } catch {
-          if (active) clearSession();
         }
+      } catch {
+        if (active) clearSession();
+      } finally {
+        if (active) setIsLoading(false);
       }
-      if (active) setIsLoading(false);
     }
     bootstrap();
     return () => {
@@ -64,20 +78,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (payload: LoginPayload) => {
     const res = await authService.login(payload);
-    tokenStorage.setTokens(res.accessToken, res.refreshToken);
+    tokenStorage.setAccessToken(res.accessToken);
     setUser(res.user);
   };
 
   const register = async (payload: RegisterPayload) => {
     const res = await authService.register(payload);
-    tokenStorage.setTokens(res.accessToken, res.refreshToken);
+    tokenStorage.setAccessToken(res.accessToken);
     setUser(res.user);
   };
 
   const logout = async () => {
-    const refreshToken = tokenStorage.getRefreshToken();
     try {
-      await authService.logout(refreshToken);
+      await authService.logout();
     } catch {
       // Clear local session even if server logout call fails.
     } finally {

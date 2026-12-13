@@ -3,10 +3,10 @@ package com.jobtracker.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobtracker.dto.auth.LoginRequest;
-import com.jobtracker.dto.auth.RefreshTokenRequest;
 import com.jobtracker.dto.auth.RegisterRequest;
 import com.jobtracker.repository.RefreshTokenRepository;
 import com.jobtracker.repository.UserRepository;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -79,7 +79,8 @@ class AuthRateLimitingIntegrationTest {
 
         JsonNode regJson = objectMapper.readTree(firstReg.getResponse().getContentAsString());
         String accessToken = regJson.get("accessToken").asText();
-        String refreshToken = regJson.get("refreshToken").asText();
+        Cookie refreshCookie = firstReg.getResponse().getCookie("jt_refresh");
+        Cookie xsrfCookie = firstReg.getResponse().getCookie("XSRF-TOKEN");
 
         mockMvc.perform(post("/api/v1/auth/register")
                         .with(req -> {
@@ -133,8 +134,8 @@ class AuthRateLimitingIntegrationTest {
                             req.setRemoteAddr(ipA);
                             return req;
                         })
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken))))
+                        .cookie(refreshCookie, xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/v1/health")
@@ -168,8 +169,8 @@ class AuthRateLimitingIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
 
-        String refreshToken1 = objectMapper.readTree(regResult.getResponse().getContentAsString())
-                .get("refreshToken").asText();
+        Cookie refreshCookie1 = regResult.getResponse().getCookie("jt_refresh");
+        Cookie xsrfCookie = regResult.getResponse().getCookie("XSRF-TOKEN");
 
         // 3 login requests within limit
         for (int i = 0; i < 3; i++) {
@@ -202,26 +203,24 @@ class AuthRateLimitingIntegrationTest {
                             req.setRemoteAddr(ip);
                             return req;
                         })
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken1))))
+                        .cookie(refreshCookie1, xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
                 .andExpect(status().isOk())
                 .andReturn();
 
-        String refreshToken2 = objectMapper.readTree(refresh1.getResponse().getContentAsString())
-                .get("refreshToken").asText();
+        Cookie refreshCookie2 = refresh1.getResponse().getCookie("jt_refresh");
 
         MvcResult refresh2 = mockMvc.perform(post("/api/v1/auth/refresh")
                         .with(req -> {
                             req.setRemoteAddr(ip);
                             return req;
                         })
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken2))))
+                        .cookie(refreshCookie2, xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
                 .andExpect(status().isOk())
                 .andReturn();
 
-        String refreshToken3 = objectMapper.readTree(refresh2.getResponse().getContentAsString())
-                .get("refreshToken").asText();
+        Cookie refreshCookie3 = refresh2.getResponse().getCookie("jt_refresh");
 
         // 3rd refresh returns 429
         mockMvc.perform(post("/api/v1/auth/refresh")
@@ -229,8 +228,8 @@ class AuthRateLimitingIntegrationTest {
                             req.setRemoteAddr(ip);
                             return req;
                         })
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken3))))
+                        .cookie(refreshCookie3, xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string(HttpHeaders.RETRY_AFTER, notNullValue()))
                 .andExpect(jsonPath("$.status").value(429))

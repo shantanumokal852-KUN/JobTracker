@@ -7,7 +7,7 @@
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:8080/api/v1" },
     { "key": "accessToken", "value": "" },
-    { "key": "refreshToken", "value": "" },
+    { "key": "xsrfToken", "value": "" },
     { "key": "applicationId", "value": "1" },
     { "key": "interviewId", "value": "1" },
     { "key": "goalId", "value": "1" },
@@ -67,11 +67,15 @@
           "request": {
             "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-XSRF-TOKEN", "value": "{{xsrfToken}}" }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+              "raw": "{}"
             },
+            "description": "Uses the HttpOnly jt_refresh cookie stored from Register/Login along with the X-XSRF-TOKEN header matching the XSRF-TOKEN cookie.",
             "url": "{{baseUrl}}/auth/refresh"
           }
         },
@@ -79,10 +83,13 @@
           "name": "Logout",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-XSRF-TOKEN", "value": "{{xsrfToken}}" }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+              "raw": "{}"
             },
             "url": "{{baseUrl}}/auth/logout"
           }

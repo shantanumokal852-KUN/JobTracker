@@ -17,6 +17,12 @@ app:
     secret: dGVzdC1zZWNyZXQta2V5LWZvci1qdW5pdC10ZXN0cy1tdXN0LWJlLTI1Ni1iaXRzLWxvbmc=
     access-expiration-ms: 900000
     refresh-expiration-ms: 604800000
+  auth:
+    cookie:
+      name: jt_refresh
+      path: /api/v1/auth
+      same-site: Strict
+      secure: false
   rate-limit:
     enabled: true
     trust-forwarded-headers: false
