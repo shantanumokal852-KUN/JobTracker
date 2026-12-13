@@ -15,13 +15,27 @@ export function RegisterPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
+  const validatePassword = (value: string): string | null => {
+    if (value.length < 10) {
+      return 'Password must be at least 10 characters long';
+    }
+    if (new TextEncoder().encode(value).length > 72) {
+      return 'Password must not exceed 72 bytes';
+    }
+    if (!/\p{L}/u.test(value) || !/[^\p{L}\s]/u.test(value)) {
+      return 'Password must include at least one letter and one number or special character';
+    }
+    return null;
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setFieldErrors({});
 
-    if (password.length < 8) {
-      setFieldErrors({ password: 'Password must be at least 8 characters long' });
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      setFieldErrors({ password: passwordError });
       return;
     }
 
@@ -114,11 +128,12 @@ export function RegisterPage() {
               id="password"
               type="password"
               required
-              minLength={8}
+              minLength={10}
+              maxLength={72}
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 8 characters"
+              placeholder="At least 10 characters (letter + number or symbol)"
               className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             {fieldErrors.password && (

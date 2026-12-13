@@ -7,6 +7,7 @@ import com.jobtracker.dto.auth.LogoutRequest;
 import com.jobtracker.dto.auth.RefreshTokenRequest;
 import com.jobtracker.dto.auth.RegisterRequest;
 import com.jobtracker.entity.User;
+import com.jobtracker.entity.enums.Role;
 import com.jobtracker.repository.RefreshTokenRepository;
 import com.jobtracker.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -194,5 +195,65 @@ class AuthControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken3))))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldEnforceRegistrationPasswordPolicyWhilePreservingLoginForExistingUsers() throws Exception {
+        // Reject too-short password (under 10 characters)
+        RegisterRequest tooShort = new RegisterRequest("Eve Adams", "eve@example.com", "Pass123!");
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(tooShort)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.fieldErrors.password").value("Password must be at least 10 characters long"));
+
+        // Reject excessively long password exceeding BCrypt's 72-byte limit
+        RegisterRequest tooLong = new RegisterRequest("Eve Adams", "eve@example.com", "a1" + "b".repeat(71));
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(tooLong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.fieldErrors.password").value("Password must not exceed 72 bytes"));
+
+        // Reject weak single-category passwords (only letters / only digits)
+        RegisterRequest lettersOnly = new RegisterRequest("Eve Adams", "eve@example.com", "onlyletters");
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(lettersOnly)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.password")
+                        .value("Password must include at least one letter and one number or special character"));
+
+        // Accept balanced password without forcing uppercase or special characters, and never store plaintext
+        RegisterRequest balanced = new RegisterRequest("Eve Adams", "eve@example.com", "jobtracker2026");
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(balanced)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.user.passwordHash").doesNotExist());
+
+        User saved = userRepository.findByEmailIgnoreCase("eve@example.com").orElseThrow();
+        assertThat(saved.getPasswordHash()).isNotEqualTo("jobtracker2026");
+        assertThat(saved.getPasswordHash()).startsWith("$2");
+        assertThat(passwordEncoder.matches("jobtracker2026", saved.getPasswordHash())).isTrue();
+
+        // Existing user created under previous policy (8 chars, no digits) can still log in seamlessly
+        User legacyUser = new User();
+        legacyUser.setFullName("Legacy User");
+        legacyUser.setEmail("legacy@example.com");
+        legacyUser.setPasswordHash(passwordEncoder.encode("aaaaaaaa"));
+        legacyUser.setRole(Role.USER);
+        legacyUser.setEnabled(true);
+        userRepository.save(legacyUser);
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("legacy@example.com", "aaaaaaaa"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty());
     }
 }
