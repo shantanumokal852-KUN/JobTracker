@@ -35,7 +35,7 @@ GRANT ALL PRIVILEGES ON jobtracker.* TO 'jobtracker_user'@'localhost';
 FLUSH PRIVILEGES;
 ```
 
-Flyway (`backend/src/main/resources/db/migration/V1__init_schema.sql`) runs automatically when the backend starts.
+Flyway runs migrations under `backend/src/main/resources/db/migration/` (`V1__init_schema.sql`, `V2__add_user_token_version.sql`, `V3__optimize_indexes_and_refresh_tokens.sql`) automatically when the backend starts.
 
 ### Backend (`http://localhost:8080`)
 
@@ -122,3 +122,29 @@ npm run build
 ```
 
 Generated static files are output to `frontend/dist/`.
+
+---
+
+## 5. HTTPS, Secure Cookies, and Reverse Proxy Production Notes
+
+- **JWT Secret:** `application-prod.yml` requires `JWT_SECRET` (at least 256 bits / 32+ bytes) with no default fallback, and `JwtService` rejects the dev/example placeholder strings whenever the `prod` profile is active.
+- **HTTPS & Refresh/CSRF Cookies:** In `application-prod.yml`, `app.auth.cookie.secure` defaults to `true`. Keep `JWT_COOKIE_SECURE=true` and `JWT_COOKIE_SAMESITE=Strict` behind HTTPS/TLS termination (`docker-compose.yml` defaults `JWT_COOKIE_SECURE` to `false` only for plain `http://localhost:3000` local Docker usage).
+- **Reverse Proxy Forwarded Headers:** `application-prod.yml` enables `server.forward-headers-strategy: framework` and `app.rate-limit.trust-forwarded-headers: true`, while `frontend/nginx.conf` forwards `Host`, `X-Real-IP`, `X-Forwarded-For`, and `X-Forwarded-Proto`. When hosting behind an external TLS proxy/load balancer, terminate HTTPS there and set `CORS_ALLOWED_ORIGINS` to your exact HTTPS origin(s).
+- **Database Port Binding:** `docker-compose.yml` binds MySQL to `127.0.0.1:3306` by default via `BIND_HOST` so host tools can connect locally without exposing port 3306 externally.
+
+---
+
+## 6. Automated Frontend & End-to-End Tests
+
+- Frontend Vitest suite:
+  ```bash
+  cd frontend
+  npm test
+  ```
+- Playwright E2E suite (requires running backend, frontend, MySQL, and Chromium):
+  ```bash
+  cd e2e
+  npm install
+  npx playwright install chromium
+  npm test
+  ```

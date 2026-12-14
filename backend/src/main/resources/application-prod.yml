@@ -18,6 +18,9 @@ app:
   rate-limit:
     trust-forwarded-headers: ${RATE_LIMIT_TRUST_FORWARDED_HEADERS:true}
 
+server:
+  forward-headers-strategy: framework
+
 logging:
   level:
     root: INFO

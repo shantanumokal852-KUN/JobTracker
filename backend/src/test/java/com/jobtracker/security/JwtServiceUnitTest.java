@@ -3,8 +3,10 @@ package com.jobtracker.security;
 import com.jobtracker.entity.User;
 import com.jobtracker.entity.enums.Role;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JwtServiceUnitTest {
 
@@ -57,5 +59,36 @@ class JwtServiceUnitTest {
 
         String newToken = jwtService.generateAccessToken(updatedDetails);
         assertThat(jwtService.isTokenValid(newToken, updatedDetails)).isTrue();
+    }
+
+    @Test
+    void shouldRejectDefaultOrPlaceholderSecretsWhenProdProfileIsActive() {
+        MockEnvironment prodEnv = new MockEnvironment().withProperty("spring.profiles.active", "prod");
+        prodEnv.setActiveProfiles("prod");
+
+        JwtProperties devFallbackProps = new JwtProperties(
+                "dev-only-insecure-secret-key-change-in-production-at-least-256-bits-long",
+                900_000L,
+                604_800_000L
+        );
+        assertThatThrownBy(() -> new JwtService(devFallbackProps, prodEnv))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("must not be used in production");
+
+        JwtProperties examplePlaceholderProps = new JwtProperties(
+                "replace_with_base64_encoded_256_bit_secret_key",
+                900_000L,
+                604_800_000L
+        );
+        assertThatThrownBy(() -> new JwtService(examplePlaceholderProps, prodEnv))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("must not be used in production");
+
+        JwtProperties strongProdProps = new JwtProperties(
+                "dGVzdC1zZWNyZXQta2V5LWZvci1qdW5pdC10ZXN0cy1tdXN0LWJlLTI1Ni1iaXRzLWxvbmc=",
+                900_000L,
+                604_800_000L
+        );
+        assertThat(new JwtService(strongProdProps, prodEnv)).isNotNull();
     }
 }

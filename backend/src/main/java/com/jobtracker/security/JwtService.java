@@ -6,22 +6,37 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.io.DecodingException;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.Set;
 
 @Service
 public class JwtService {
+
+    private static final Set<String> DISALLOWED_PROD_SECRETS = Set.of(
+            "dev-only-insecure-secret-key-change-in-production-at-least-256-bits-long",
+            "replace_with_base64_encoded_256_bit_secret_key"
+    );
 
     private final JwtProperties jwtProperties;
     private final SecretKey signingKey;
 
     public JwtService(JwtProperties jwtProperties) {
+        this(jwtProperties, null);
+    }
+
+    @Autowired
+    public JwtService(JwtProperties jwtProperties, Environment environment) {
         this.jwtProperties = jwtProperties;
-        this.signingKey = resolveSigningKey(jwtProperties.secret());
+        boolean isProd = environment != null && environment.acceptsProfiles(Profiles.of("prod"));
+        this.signingKey = resolveSigningKey(jwtProperties.secret(), isProd);
     }
 
     public String generateAccessToken(CustomUserDetails userDetails) {
@@ -71,9 +86,12 @@ public class JwtService {
                 .getPayload();
     }
 
-    private SecretKey resolveSigningKey(String secret) {
+    private SecretKey resolveSigningKey(String secret, boolean isProd) {
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException("JWT secret must be configured");
+        }
+        if (isProd && DISALLOWED_PROD_SECRETS.contains(secret.trim())) {
+            throw new IllegalStateException("Default or placeholder JWT secret must not be used in production");
         }
         byte[] keyBytes;
         try {
